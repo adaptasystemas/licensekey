@@ -265,18 +265,20 @@ function editar(id){
   <label>Nome da loja *</label><input id="fn" value="${esc(c.nome)}">
   <div class="g2"><div><label>CNPJ</label><input id="fc" value="${esc(c.cnpj)}"></div><div><label>Contato</label><input id="fo" value="${esc(c.contato)}"></div>
   <div><label>WhatsApp (com DDD)</label><input id="ff" value="${esc(c.fone)}"></div><div><label>E-mail</label><input id="fe" value="${esc(c.email)}"></div></div>
+  <label>Caixas desta loja (vazio = o que o plano inclui)</label><input id="fx" type="number" min="1" value="${c.caixas||''}" placeholder="plano">
   <label>Plano</label><select id="fp">${DATA.planos.filter(p=>p.ativo||p.id===c.plan_id).map(p=>`<option value="${p.id}" ${p.id===c.plan_id?'selected':''}>${esc(p.nome)} — ${brl(p.preco_centavos)}</option>`).join('')}</select>
   <label>Observações</label><textarea id="fb" rows="2">${esc(c.obs)}</textarea>
   <div class="row" style="margin-top:12px"><button onclick="salvarCli('${id||''}')">Salvar</button><button class="s" onclick="fechar()">Cancelar</button></div>`);
 }
 async function salvarCli(id){
-  await tenta(async()=>{const j=await api('cliente_salvar',{id:id||undefined,nome:$('#fn').value,cnpj:$('#fc').value,contato:$('#fo').value,fone:$('#ff').value,email:$('#fe').value,plan_id:$('#fp').value||null,obs:$('#fb').value});
+  await tenta(async()=>{const j=await api('cliente_salvar',{id:id||undefined,nome:$('#fn').value,cnpj:$('#fc').value,contato:$('#fo').value,fone:$('#ff').value,email:$('#fe').value,plan_id:$('#fp').value||null,caixas:$('#fx').value||null,obs:$('#fb').value});
     await carregar();if(!id&&j.cliente)abrir(j.cliente.id);else fechar()});
 }
 function abrir(id){
   const c=DATA.clientes.find(x=>x.id===id);if(!c)return fechar();const e=c.estado;
   modal(`<div class="row"><h3 style="margin:0" class="grow">${esc(c.nome)}</h3><span class="tag t-${e.st}">${ROT[e.st]}</span></div>
   <p class="mut">${esc(c.plano)} · ${brl(c.preco_centavos||0)}/mês · válida até <b>${dt(e.ate)}</b> · carência até ${dt(e.car)}${c.cnpj?` · CNPJ ${esc(c.cnpj)}`:''}</p>
+  <p class="mut">Caixas: <b>${c.caixas_usados||0} de ${c.caixas_limite||1}</b> em uso (últimos 30 dias)</p>
   <label>Chave de licença (coloque em Empresa › Licença da loja)</label>
   <div class="row"><span class="key grow">${esc(c.chave)}</span><button class="s" onclick="copiar('${esc(c.chave)}')">Copiar</button><button class="s" onclick="novaChave('${id}')">Gerar outra</button></div>
   <div class="row" style="margin-top:12px">
@@ -285,8 +287,9 @@ function abrir(id){
    <button class="g" onclick="cortesia('${id}')">Dar cortesia (dias)</button>
    ${c.situacao==='bloqueada'?`<button class="g" onclick="acao('${id}','liberar')">Liberar</button>`:`<button class="r" onclick="acao('${id}','bloquear')">Bloquear</button>`}
    ${c.situacao==='isenta'?`<button class="s" onclick="acao('${id}','normal')">Voltar a cobrar</button>`:`<button class="s" onclick="acao('${id}','isentar')">Isentar</button>`}
-  </div><div id="hist" class="mut" style="margin-top:14px">Carregando histórico…</div>
+  </div><div id="cxs" class="mut" style="margin-top:14px">Carregando caixas…</div><div id="hist" class="mut" style="margin-top:14px">Carregando histórico…</div>
   <div class="row" style="margin-top:12px"><button class="s" onclick="fechar()">Fechar</button><button class="r" onclick="excluir('${id}')">Excluir loja</button></div>`);
+  api('caixas',{id}).then(j=>{const h=$('#cxs');if(!h)return;h.innerHTML='<b>Caixas</b>'+(j.caixas.map(x=>`<div class="cli"><div class="grow">${esc(x.nome||'(sem nome)')} · ${esc(x.app||'')} ${esc(x.versao||'')} · visto ${dt(x.ultimo)}</div><button class="r" onclick="liberaCx('${id}','${x.id}')">Liberar</button></div>`).join('')||'<div class="mut">Nenhum caixa registrou ainda.</div>')}).catch(()=>{});
   api('faturas',{id}).then(j=>{
     const h=$('#hist');if(!h)return;
     h.innerHTML=`<b>Cobranças</b>`+(j.faturas.map(f=>`<div class="cli"><div class="grow">${esc(f.ref)} · ${brl(f.valor_centavos)} · ${esc(f.status)}${f.paga_em?' em '+dt(f.paga_em):''}</div>
@@ -295,6 +298,7 @@ function abrir(id){
     window._fat=j.faturas;
   }).catch(e=>{const h=$('#hist');if(h)h.innerHTML='<span class="err">'+esc(e.message)+'</span>'});
 }
+async function liberaCx(cid,id){if(!confirm('Liberar este caixa? Ele só volta a funcionar se houver vaga.'))return;await tenta(async()=>{await api('caixa_liberar',{id,cliente_id:cid});await carregar();abrir(cid)},'Caixa liberado')}
 async function novaChave(id){if(!confirm('Gerar outra chave? A loja precisará digitar a nova chave.'))return;
   await tenta(async()=>{const j=await api('chave_nova',{id});await carregar();abrir(id)},'Nova chave gerada')}
 async function acao(id,a){await tenta(async()=>{await api('cliente_acao',{id,acao:a});await carregar();abrir(id)},'Feito')}
@@ -323,12 +327,12 @@ function planos(){
   modal(`<h3 style="margin-top:0">Planos</h3>`+DATA.planos.map(p=>`<div class="card"><div class="g2">
    <div><label>Nome</label><input id="pn${p.id}" value="${esc(p.nome)}"></div><div><label>Preço mensal (R$)</label><input id="pv${p.id}" value="${(p.preco_centavos/100).toFixed(2)}"></div>
    <div><label>Dias de teste</label><input id="pt${p.id}" type="number" value="${p.dias_teste}"></div><div><label>Dias de carência</label><input id="pc${p.id}" type="number" value="${p.dias_carencia}"></div>
-   <div><label>Dias sem internet permitidos</label><input id="po${p.id}" type="number" value="${p.off_dias}"></div></div>
+   <div><label>Dias sem internet permitidos</label><input id="po${p.id}" type="number" value="${p.off_dias}"></div><div><label>Caixas incluídos</label><input id="px${p.id}" type="number" min="1" value="${p.caixas||1}"></div></div>
    <div class="row" style="margin-top:8px"><button onclick="salvaPlano('${p.id}')">Salvar plano</button></div></div>`).join('')
    +`<div class="row"><button class="s" onclick="novoPlano()">+ Novo plano</button><button class="s" onclick="fechar()">Fechar</button></div><p class="mut">Mudar o preço vale para as próximas cobranças; as já geradas mantêm o valor.</p>`);
 }
-async function salvaPlano(id){await tenta(async()=>{await api('plano_salvar',{id,nome:$('#pn'+id).value,preco_centavos:Math.round(parseFloat(String($('#pv'+id).value).replace(',','.'))*100),dias_teste:$('#pt'+id).value,dias_carencia:$('#pc'+id).value,off_dias:$('#po'+id).value});await carregar();planos()},'Plano salvo')}
-async function novoPlano(){const n=prompt('Nome do novo plano:');if(!n)return;await tenta(async()=>{await api('plano_salvar',{nome:n,preco_centavos:9900,dias_teste:14,dias_carencia:5,off_dias:10});await carregar();planos()})}
+async function salvaPlano(id){await tenta(async()=>{await api('plano_salvar',{id,nome:$('#pn'+id).value,preco_centavos:Math.round(parseFloat(String($('#pv'+id).value).replace(',','.'))*100),dias_teste:$('#pt'+id).value,dias_carencia:$('#pc'+id).value,off_dias:$('#po'+id).value,caixas:$('#px'+id).value});await carregar();planos()},'Plano salvo')}
+async function novoPlano(){const n=prompt('Nome do novo plano:');if(!n)return;await tenta(async()=>{await api('plano_salvar',{nome:n,preco_centavos:9900,dias_teste:14,dias_carencia:5,off_dias:10,caixas:1});await carregar();planos()})}
 async function infoServidor(){
   modal('<p class="mut">Carregando…</p>');
   try{const j=await api('admin_init');
