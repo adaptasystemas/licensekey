@@ -107,6 +107,8 @@ html:not([data-tema^=tech]) .logo.big{width:min(100%,260px);height:84px;margin:2
 .lgn-r button{border-radius:99px;padding:10px 26px;box-shadow:none!important;filter:none}
 .lgn-b{background:#fff!important;color:#0a56c9!important;border:0!important}
 .lgn-o{background:transparent!important;color:#fff!important;border:1.5px solid #fff!important}
+.lgn-k{display:flex;align-items:center;gap:8px;font-size:13px;color:#fff;cursor:pointer;margin:0 0 0 6px;font-weight:600}
+.lgn-r .lgn-k input{width:18px;height:18px;margin:0;padding:0;border-radius:4px;accent-color:#fff;flex:none}
 .lgn-err{background:#fde8e6;color:#a1190d;border-radius:10px;padding:7px 12px;font-weight:700;font-size:13px}
 @media(max-width:700px){.lgn{grid-template-columns:1fr}.lgn-l{display:none}}
 header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
@@ -139,7 +141,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
 <select id="selIdle" onchange="setPref('idle',this.value)" aria-label="Tempo de sessão"><option value="0">Sessão: sem limite</option><option value="5">Sessão: 5 min</option><option value="10">Sessão: 10 min</option><option value="15">Sessão: 15 min</option><option value="30">Sessão: 30 min</option><option value="60">Sessão: 60 min</option><option value="120">Sessão: 2 h</option></select>
 <select id="selLay" onchange="setPref('lay',this.value)" aria-label="Layout"><option value="lista">Layout: Lista</option><option value="cartoes">Layout: Cartões</option><option value="compacto">Layout: Compacto</option></select>
 <button class="s" id="bInst" style="display:none" onclick="instalar()">Instalar app</button><span id="who" class="mut" style="color:inherit;opacity:.8"></span><button class="s" id="bSair" style="display:none" onclick="sair()">Sair</button></header>
-<main id="app"></main><footer>Painel de licenças v1.4.6 · AdaptaSys</footer>
+<main id="app"></main><footer>Painel de licenças v1.4.9 · AdaptaSys</footer>
 <div class="ov" id="ov"><div class="box" id="box"></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
@@ -182,6 +184,7 @@ function viewLogin(msg){
   <div class="lgn-r"><span class="logo lgn-logo" role="img" aria-label="AdaptaSys"></span><h2>Bem-vindo</h2><div class="lgn-s">Entre para gerenciar as licenças.</div>
   <input id="le" type="email" placeholder="seu e-mail" aria-label="E-mail" autocomplete="username" value="${esc(LS.get('lp_mail'))}">
   <input id="lp" type="password" placeholder="sua senha" aria-label="Senha" autocomplete="current-password" onkeydown="if(event.key==='Enter')entrar()">
+  <label class="lgn-k"><input type="checkbox" id="lk"> Manter conectado neste computador</label>
   ${msg?`<div class="lgn-err">${esc(msg)}</div>`:''}
   <div class="row" style="margin-top:8px"><button class="lgn-b" onclick="entrar()">Entrar</button><button class="lgn-o" onclick="viewConfig()">Trocar projeto</button></div></div></div>`;
 }
@@ -189,12 +192,15 @@ async function entrar(){
   const email=$('#le').value.trim(),password=$('#lp').value;
   const {error}=await sb.auth.signInWithPassword({email,password});
   if(error)return viewLogin('E-mail ou senha incorretos.');
-  LS.set('lp_mail',email);boot();
+  LS.set('lp_mail',email);
+  /* "manter conectado": a sessão não cai por inatividade e continua ao reabrir o app, até clicar em Sair */
+  if($('#lk')&&$('#lk').checked)LS.set('lp_keep','1');else try{localStorage.removeItem('lp_keep')}catch(e){}
+  boot();
 }
-async function sair(msg){try{await sb.auth.signOut()}catch(e){}sess=null;try{localStorage.removeItem('lp_act')}catch(e){}NOTA=msg||'';boot()}
+async function sair(msg){try{await sb.auth.signOut()}catch(e){}sess=null;try{localStorage.removeItem('lp_act');localStorage.removeItem('lp_keep')}catch(e){}NOTA=msg||'';boot()}
 /* ---------- sessão com limite de inatividade (configurável no cabeçalho) ---------- */
 let NOTA='',ULT=Date.now(),AVISO=false;
-const idleMin=()=>{const v=LS.get('lp_idle');return v===''||v==null?15:Math.max(0,+v||0)};
+const idleMin=()=>{if(LS.get('lp_keep')==='1')return 0;const v=LS.get('lp_idle');return v===''||v==null?15:Math.max(0,+v||0)};
 function tocou(force){const n=Date.now();if(!force&&n-ULT<1000)return;ULT=n;try{localStorage.setItem('lp_act',String(n))}catch(e){}if(AVISO)avisoIdle(false)}
 function avisoIdle(on,seg){
   let d=document.getElementById('idleav');AVISO=!!on;
@@ -218,7 +224,7 @@ async function boot(){
   let {data:{session}}=await sb.auth.getSession();sess=session;
   if(session){const m=idleMin(),la=+localStorage.getItem('lp_act')||0;if(m&&la&&Date.now()-la>m*60000){try{await sb.auth.signOut()}catch(e){}sess=null;session=null;NOTA='Sessão encerrada por inatividade. Entre novamente.'}}
   if(!session){const n=NOTA;NOTA='';return viewLogin(n)}
-  $('#who').textContent=session.user.email;$('#bSair').style.display='';tocou(true);
+  $('#who').textContent=session.user.email;$('#bSair').style.display='';tocou(true);{const si=$('#selIdle');if(si)si.value=String(idleMin())}
   await carregar();iniciaPoll();
 }
 async function carregar(){
@@ -265,20 +271,18 @@ function editar(id){
   <label>Nome da loja *</label><input id="fn" value="${esc(c.nome)}">
   <div class="g2"><div><label>CNPJ</label><input id="fc" value="${esc(c.cnpj)}"></div><div><label>Contato</label><input id="fo" value="${esc(c.contato)}"></div>
   <div><label>WhatsApp (com DDD)</label><input id="ff" value="${esc(c.fone)}"></div><div><label>E-mail</label><input id="fe" value="${esc(c.email)}"></div></div>
-  <label>Caixas desta loja (vazio = o que o plano inclui)</label><input id="fx" type="number" min="1" value="${c.caixas||''}" placeholder="plano">
   <label>Plano</label><select id="fp">${DATA.planos.filter(p=>p.ativo||p.id===c.plan_id).map(p=>`<option value="${p.id}" ${p.id===c.plan_id?'selected':''}>${esc(p.nome)} — ${brl(p.preco_centavos)}</option>`).join('')}</select>
   <label>Observações</label><textarea id="fb" rows="2">${esc(c.obs)}</textarea>
   <div class="row" style="margin-top:12px"><button onclick="salvarCli('${id||''}')">Salvar</button><button class="s" onclick="fechar()">Cancelar</button></div>`);
 }
 async function salvarCli(id){
-  await tenta(async()=>{const j=await api('cliente_salvar',{id:id||undefined,nome:$('#fn').value,cnpj:$('#fc').value,contato:$('#fo').value,fone:$('#ff').value,email:$('#fe').value,plan_id:$('#fp').value||null,caixas:$('#fx').value||null,obs:$('#fb').value});
+  await tenta(async()=>{const j=await api('cliente_salvar',{id:id||undefined,nome:$('#fn').value,cnpj:$('#fc').value,contato:$('#fo').value,fone:$('#ff').value,email:$('#fe').value,plan_id:$('#fp').value||null,obs:$('#fb').value});
     await carregar();if(!id&&j.cliente)abrir(j.cliente.id);else fechar()});
 }
 function abrir(id){
   const c=DATA.clientes.find(x=>x.id===id);if(!c)return fechar();const e=c.estado;
   modal(`<div class="row"><h3 style="margin:0" class="grow">${esc(c.nome)}</h3><span class="tag t-${e.st}">${ROT[e.st]}</span></div>
   <p class="mut">${esc(c.plano)} · ${brl(c.preco_centavos||0)}/mês · válida até <b>${dt(e.ate)}</b> · carência até ${dt(e.car)}${c.cnpj?` · CNPJ ${esc(c.cnpj)}`:''}</p>
-  <p class="mut">Caixas: <b>${c.caixas_usados||0} de ${c.caixas_limite||1}</b> em uso (últimos 30 dias)</p>
   <label>Chave de licença (coloque em Empresa › Licença da loja)</label>
   <div class="row"><span class="key grow">${esc(c.chave)}</span><button class="s" onclick="copiar('${esc(c.chave)}')">Copiar</button><button class="s" onclick="novaChave('${id}')">Gerar outra</button></div>
   <div class="row" style="margin-top:12px">
@@ -287,9 +291,8 @@ function abrir(id){
    <button class="g" onclick="cortesia('${id}')">Dar cortesia (dias)</button>
    ${c.situacao==='bloqueada'?`<button class="g" onclick="acao('${id}','liberar')">Liberar</button>`:`<button class="r" onclick="acao('${id}','bloquear')">Bloquear</button>`}
    ${c.situacao==='isenta'?`<button class="s" onclick="acao('${id}','normal')">Voltar a cobrar</button>`:`<button class="s" onclick="acao('${id}','isentar')">Isentar</button>`}
-  </div><div id="cxs" class="mut" style="margin-top:14px">Carregando caixas…</div><div id="hist" class="mut" style="margin-top:14px">Carregando histórico…</div>
+  </div><div id="hist" class="mut" style="margin-top:14px">Carregando histórico…</div>
   <div class="row" style="margin-top:12px"><button class="s" onclick="fechar()">Fechar</button><button class="r" onclick="excluir('${id}')">Excluir loja</button></div>`);
-  api('caixas',{id}).then(j=>{const h=$('#cxs');if(!h)return;h.innerHTML='<b>Caixas</b>'+(j.caixas.map(x=>`<div class="cli"><div class="grow">${esc(x.nome||'(sem nome)')} · ${esc(x.app||'')} ${esc(x.versao||'')} · visto ${dt(x.ultimo)}</div><button class="r" onclick="liberaCx('${id}','${x.id}')">Liberar</button></div>`).join('')||'<div class="mut">Nenhum caixa registrou ainda.</div>')}).catch(()=>{});
   api('faturas',{id}).then(j=>{
     const h=$('#hist');if(!h)return;
     h.innerHTML=`<b>Cobranças</b>`+(j.faturas.map(f=>`<div class="cli"><div class="grow">${esc(f.ref)} · ${brl(f.valor_centavos)} · ${esc(f.status)}${f.paga_em?' em '+dt(f.paga_em):''}</div>
@@ -298,7 +301,6 @@ function abrir(id){
     window._fat=j.faturas;
   }).catch(e=>{const h=$('#hist');if(h)h.innerHTML='<span class="err">'+esc(e.message)+'</span>'});
 }
-async function liberaCx(cid,id){if(!confirm('Liberar este caixa? Ele só volta a funcionar se houver vaga.'))return;await tenta(async()=>{await api('caixa_liberar',{id,cliente_id:cid});await carregar();abrir(cid)},'Caixa liberado')}
 async function novaChave(id){if(!confirm('Gerar outra chave? A loja precisará digitar a nova chave.'))return;
   await tenta(async()=>{const j=await api('chave_nova',{id});await carregar();abrir(id)},'Nova chave gerada')}
 async function acao(id,a){await tenta(async()=>{await api('cliente_acao',{id,acao:a});await carregar();abrir(id)},'Feito')}
@@ -327,12 +329,12 @@ function planos(){
   modal(`<h3 style="margin-top:0">Planos</h3>`+DATA.planos.map(p=>`<div class="card"><div class="g2">
    <div><label>Nome</label><input id="pn${p.id}" value="${esc(p.nome)}"></div><div><label>Preço mensal (R$)</label><input id="pv${p.id}" value="${(p.preco_centavos/100).toFixed(2)}"></div>
    <div><label>Dias de teste</label><input id="pt${p.id}" type="number" value="${p.dias_teste}"></div><div><label>Dias de carência</label><input id="pc${p.id}" type="number" value="${p.dias_carencia}"></div>
-   <div><label>Dias sem internet permitidos</label><input id="po${p.id}" type="number" value="${p.off_dias}"></div><div><label>Caixas incluídos</label><input id="px${p.id}" type="number" min="1" value="${p.caixas||1}"></div></div>
+   <div><label>Dias sem internet permitidos</label><input id="po${p.id}" type="number" value="${p.off_dias}"></div></div>
    <div class="row" style="margin-top:8px"><button onclick="salvaPlano('${p.id}')">Salvar plano</button></div></div>`).join('')
    +`<div class="row"><button class="s" onclick="novoPlano()">+ Novo plano</button><button class="s" onclick="fechar()">Fechar</button></div><p class="mut">Mudar o preço vale para as próximas cobranças; as já geradas mantêm o valor.</p>`);
 }
-async function salvaPlano(id){await tenta(async()=>{await api('plano_salvar',{id,nome:$('#pn'+id).value,preco_centavos:Math.round(parseFloat(String($('#pv'+id).value).replace(',','.'))*100),dias_teste:$('#pt'+id).value,dias_carencia:$('#pc'+id).value,off_dias:$('#po'+id).value,caixas:$('#px'+id).value});await carregar();planos()},'Plano salvo')}
-async function novoPlano(){const n=prompt('Nome do novo plano:');if(!n)return;await tenta(async()=>{await api('plano_salvar',{nome:n,preco_centavos:9900,dias_teste:14,dias_carencia:5,off_dias:10,caixas:1});await carregar();planos()})}
+async function salvaPlano(id){await tenta(async()=>{await api('plano_salvar',{id,nome:$('#pn'+id).value,preco_centavos:Math.round(parseFloat(String($('#pv'+id).value).replace(',','.'))*100),dias_teste:$('#pt'+id).value,dias_carencia:$('#pc'+id).value,off_dias:$('#po'+id).value});await carregar();planos()},'Plano salvo')}
+async function novoPlano(){const n=prompt('Nome do novo plano:');if(!n)return;await tenta(async()=>{await api('plano_salvar',{nome:n,preco_centavos:9900,dias_teste:14,dias_carencia:5,off_dias:10});await carregar();planos()})}
 async function infoServidor(){
   modal('<p class="mut">Carregando…</p>');
   try{const j=await api('admin_init');
@@ -350,7 +352,7 @@ function aplicaPrefs(){
   document.documentElement.dataset.tema=t;
   const a=$('#selTema'),b=$('#selLay'),c=$('#selIdle');if(a)a.value=t;if(b)b.value=l;if(c)c.value=String(idleMin());
 }
-function setPref(k,v){LS.set('lp_'+k,v);aplicaPrefs();if(k==='idle')tocou(true);if(DATA&&DATA.clientes&&sess&&$('#app').querySelector('.lista'))lista()}
+function setPref(k,v){if(k==='idle')try{localStorage.removeItem('lp_keep')}catch(e){}LS.set('lp_'+k,v);aplicaPrefs();if(k==='idle')tocou(true);if(DATA&&DATA.clientes&&sess&&$('#app').querySelector('.lista'))lista()}
 function togSom(){LS.set('lp_som',LS.get('lp_som')==='0'?'1':'0');const b=$('#bSom');if(b)b.textContent=LS.get('lp_som')==='0'?'Som: desligado':'Som: ligado';if(LS.get('lp_som')!=='0')beep()}
 function beep(){
   if(LS.get('lp_som')==='0')return;
@@ -362,10 +364,11 @@ function pToast(m){
   const d=document.createElement('div');d.id='ptoast';d.textContent=m;d.onclick=()=>{d.remove();atividade()};document.body.appendChild(d);setTimeout(()=>{try{d.remove()}catch(e){}},12000);
 }
 /* ---------- atividade recente e aviso de pagamento ---------- */
-const EVT={paga:'💰',fatura_criada:'🧾',criado:'🆕',estendido:'🎁',chave_nova:'🔑',situacao_bloquear:'⛔',situacao_liberar:'✅',situacao_isentar:'🆓',situacao_normal:'↩️'};
+const EVT={paga:'💰',erro_pagamento:'⚠️',fatura_criada:'🧾',criado:'🆕',estendido:'🎁',chave_nova:'🔑',situacao_bloquear:'⛔',situacao_liberar:'✅',situacao_isentar:'🆓',situacao_normal:'↩️'};
 function evTxt(e){
   const l=e.loja||'(loja removida)',v=e.valor_centavos!=null?' '+brl(e.valor_centavos):'';
-  if(e.tipo==='paga')return `<b>${esc(l)}</b> pagou${v}${e.ref?' ('+esc(e.ref)+')':''}${e.forma?' · '+esc(e.forma):''}${e.vence_em?' · válida até '+dt(e.vence_em):''}`;
+  if(e.tipo==='paga')return `<b>${esc(l)}</b> pagou${v}${e.ref?' ('+esc(e.ref)+')':''}${e.forma?' · '+esc(e.forma):''}${e.tardio?' · Pix antigo (já substituído), aceito':''}${e.vence_em?' · válida até '+dt(e.vence_em):''}`;
+  if(e.tipo==='erro_pagamento')return `<b style="color:#b42318">${esc(l)}: chegou um pagamento${v} que o servidor não conseguiu registrar. Confira no Mercado Pago e dê cortesia ou baixa manual.</b>`;
   if(e.tipo==='fatura_criada')return `Cobrança gerada para <b>${esc(l)}</b>${v}${e.ref?' ('+esc(e.ref)+')':''}`;
   if(e.tipo==='criado')return `Loja <b>${esc(l)}</b> criada`;
   if(e.tipo==='estendido')return `Cortesia dada a <b>${esc(l)}</b>`;

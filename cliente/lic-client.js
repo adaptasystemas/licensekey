@@ -3,7 +3,7 @@ const LIC_URL='';      /* endereço da função de licenças, ex.: https://SEU-P
 const LIC_PUB='';      /* chave pública do servidor (JSON). Vazia = aprende da função na primeira conexão */
 const LIC_OBRIG=false; /* true na versão vendida: sem chave válida = somente consulta */
 const LIC=(()=>{
-  const KC='lic_key',KT='lic_tok',KP='lic_pub',KM='lic_maxt',KF='lic_first',KI='lic_meta',enc=new TextEncoder();
+  const KC='lic_key',KT='lic_tok',KP='lic_pub',KM='lic_maxt',KF='lic_first',KI='lic_meta',KA='lic_ate',enc=new TextEncoder();
   const g=k=>{try{return localStorage.getItem(k)}catch(e){return null}},s=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
   const b64d=t=>Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((t.length+3)%4)),c=>c.charCodeAt(0));
   const ymd=ms=>new Date(ms-3*36e5).toISOString().slice(0,10);
@@ -12,7 +12,7 @@ const LIC=(()=>{
   const norm=k=>String(k||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   const esc=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const reais=c=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-  let NOTA='',H={sb:null,app:'app',ver:'',admin:()=>false,onChange:null},S={st:'off'},chave='',tok=null,META={},timer=null,poll=null,busy=null;
+  let NOTA='',H={sb:null,app:'app',ver:'',admin:()=>false,onChange:null},S={st:'off'},chave='',tok=null,META={},timer=null,poll=null,busy=null,DBG='',FAIL=false;
   try{META=JSON.parse(g(KI)||'{}')}catch(e){}
   async function kid(k){const h=await crypto.subtle.digest('SHA-256',enc.encode(norm(k)));return Array.from(new Uint8Array(h)).map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,16)}
   async function post(b,ms){
@@ -65,7 +65,35 @@ const LIC=(()=>{
     return null;
   }
   const pode=()=>!(S.st==='consulta'||S.st==='bloqueada'||((S.st==='sem_chave'||S.st==='chave_invalida')&&LIC_OBRIG));
-  function emit(){bar();try{H.onChange&&H.onChange(S,pode())}catch(e){}}
+  function paga(p){ /* validade aumentou desde a última vez que vimos (e não é só o teste): a mensalidade foi paga */
+    try{const a=g(KA);if(a&&p.ate>a&&p.st!=='teste'&&p.st!=='isenta'&&p.st!=='bloqueada')toast('Pagamento confirmado! Licença válida até '+br(p.ate)+'.');if(!a||p.ate>a)s(KA,p.ate)}catch(e){}
+  }
+  function toast(t){
+    if(typeof document==='undefined'||!document.body)return;css();
+    const o=document.getElementById('lictoast');if(o)o.remove();
+    const d=document.createElement('div');d.id='lictoast';d.setAttribute('role','status');d.textContent='✓ '+t;document.body.appendChild(d);setTimeout(()=>{try{d.remove()}catch(e){}},9000);
+  }
+  function led(){ /* {c:'v'|'a'|'r'|'c', t:texto}: verde = conectada à central; amarelo = usando a última conferência / atenção; vermelho = bloqueio ou sem conferir; cinza = sem chave */
+    const x=S;if(!LIC_URL||x.st==='off')return null;
+    if(x.st==='sem_chave')return{c:'c',t:'Central de licenças: sem chave cadastrada.'};
+    if(x.st==='bloqueada')return{c:'r',t:'Central de licenças: licença bloqueada.'};
+    if(x.st==='chave_invalida')return{c:'r',t:'Central de licenças: chave não reconhecida.'};
+    if(x.st==='sem_verif')return{c:'r',t:'Central de licenças: ainda não conferida'+(DBG?' ('+DBG+')':'.')};
+    if(x.st==='consulta')return{c:'r',t:'Central de licenças: '+(x.stale?'sem conferir há muito tempo.':'licença vencida (somente consulta).')};
+    const hora=x.iat?new Date(x.iat*1000).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+    const fresh=x.iat&&Date.now()-x.iat*1000<8*36e5&&!FAIL;
+    if(!fresh)return{c:'a',t:'Sem conexão com a central agora; usando a última conferência'+(hora?' ('+hora+')':'')+'.'};
+    if(x.st==='aviso'||x.st==='carencia')return{c:'a',t:'Conectada à central. '+(x.st==='carencia'?'Licença vencida, em carência.':'A licença vence em breve.')+' Última conferência '+hora+'.'};
+    return{c:'v',t:'Conectada à central de licenças. Última conferência '+hora+'.'};
+  }
+  function ledUi(){
+    if(typeof document==='undefined'||!document.body)return;
+    const l=led(),sy=document.getElementById('sync');let e=document.getElementById('licled');
+    if(!l||!sy){if(e)e.remove();return}
+    css();if(!e){e=document.createElement('span');e.id='licled';e.setAttribute('role','img');e.onclick=()=>open();sy.parentNode.insertBefore(e,sy)}
+    e.className=l.c;e.title=l.t;e.setAttribute('aria-label',l.t);
+  }
+  function emit(){bar();ledUi();try{H.onChange&&H.onChange(S,pode())}catch(e){}}
   async function load(){ /* chave e resposta guardadas */
     let c=null;try{const r=await H.sb.rpc('lic_get');if(!r.error)c=r.data||{}}catch(e){}
     if(c){if(c.chave)s(KC,c.chave);else try{localStorage.removeItem(KC)}catch(e){}}else c={chave:g(KC)||''};
@@ -74,11 +102,12 @@ const LIC=(()=>{
     tok=best;return bp;
   }
   async function check(){
-    const r=await post({action:'check',chave,app:H.app,ver:H.ver});
+    const r=await post({action:'check',chave,app:H.app,ver:H.ver});DBG='';
     if(r.ok&&r.token){
       const p=await verify(r.token,chave);
       if(p){tok=r.token;s(KT,tok);s(KI,JSON.stringify(META={loja:r.loja,plano:r.plano,preco:r.preco_centavos,fatura:r.fatura}));try{await H.sb.rpc('lic_put_token',{p:tok})}catch(e){}return 1}
-    }
+      DBG='A resposta do servidor não confere com a chave pública do app (assinatura ou chave da loja diferente).';
+    }else DBG='O servidor respondeu HTTP '+r.__st+(r.erro?': '+String(r.erro).slice(0,160):'')+'.';
     if(r.__st===404)return -1;
     return 0;
   }
@@ -90,11 +119,12 @@ const LIC=(()=>{
         let p=await load();
         if(!chave){S=calc(null,false);emit();return S}
         if(force||!p||Date.now()-p.iat*1000>6*36e5){
-          let r=0;try{r=await check()}catch(e){r=0}
+          let r=0;try{r=await check()}catch(e){r=0;DBG='Sem conexão com o servidor de licenças ('+String(e&&e.message||e).slice(0,100)+').'}
+          FAIL=r!==1;
           if(r===-1){S={st:'chave_invalida'};emit();return S}
           if(r===1)p=await verify(tok,chave);
         }
-        S=calc(p,true);emit();return S;
+        S=calc(p,true);if(p)paga(p);emit();return S;
       }finally{busy=null}
     })();
   }
@@ -102,8 +132,14 @@ const LIC=(()=>{
   function css(){
     if(document.getElementById('lic-css'))return;
     const st=document.createElement('style');st.id='lic-css';
-    st.textContent='#licbar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:9000;max-width:min(94vw,760px);display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:12px;font:600 14px/1.35 system-ui,Segoe UI,Arial,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.28);border:1px solid rgba(0,0,0,.15)}'+
-    '#licbar.warn{background:#fff4d6;color:#5c3d00}#licbar.bad{background:#fde7e7;color:#7a1410}#licbar button{flex:none;border:0;border-radius:9px;padding:8px 12px;font:700 13px system-ui,Segoe UI,Arial;cursor:pointer;background:#123a6b;color:#fff}'+
+    st.textContent='#licbar{position:fixed;top:0;left:0;right:0;z-index:10;height:28px;box-sizing:border-box;display:flex;gap:10px;align-items:center;justify-content:center;padding:0 12px;white-space:nowrap;font:600 12.5px/1 system-ui,Segoe UI,Arial,sans-serif;border-bottom:1px solid rgba(0,0,0,.12)}#licbar span{min-width:0;overflow:hidden;text-overflow:ellipsis}'+
+    '#licbar.warn{background:#fff4d6;color:#5c3d00}#licbar.bad{background:#fde7e7;color:#7a1410}#licbar button{flex:none;border:0;border-radius:5px;padding:3px 10px;font:700 12px system-ui,Segoe UI,Arial;cursor:pointer;background:#123a6b;color:#fff}#licbar .x{background:transparent;color:inherit;font-size:16px;padding:0 4px;opacity:.65}'+
+    /* a faixa ocupa um espaço só dela: o app inteiro desce 28px e nada fica por baixo dela (vale para todos os layouts) */
+    'html.licb body{padding-top:28px!important;box-sizing:border-box}html.licb header{top:28px!important}html.licb body.in header{max-height:calc(100vh - 28px)}html.licb .duop{top:28px!important}'+
+    'html.licb .artp{top:40px!important}html.licb .pdvr{top:46px!important;max-height:calc(100vh - 64px)!important}html.licb .cact{top:28px!important}'+
+    '@media(max-width:900px){html.licb .artp{top:28px!important}}'+
+    '#licled{display:inline-block;width:11px;height:11px;border-radius:50%;margin:0 8px 0 4px;vertical-align:middle;cursor:pointer;flex:none;border:1px solid rgba(255,255,255,.55)}#licled.v{background:#2ecc71;box-shadow:0 0 8px #2ecc71}#licled.a{background:#f5a623;box-shadow:0 0 8px #f5a623}#licled.r{background:#e5484d;box-shadow:0 0 8px #e5484d}#licled.c{background:#98a2b3}'+
+    '#lictoast{position:fixed;top:16px;right:16px;z-index:9600;max-width:min(92vw,360px);background:#067647;color:#fff;padding:12px 16px;border-radius:12px;font:700 14px/1.35 system-ui,Segoe UI,Arial,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.35)}'+
     '#licov{position:fixed;inset:0;z-index:9500;background:rgba(10,15,30,.55);display:flex;align-items:center;justify-content:center;padding:14px}'+
     '#licbox{background:var(--card,#fff);color:var(--ink,#101828);border:1px solid var(--line,#d0d5dd);border-radius:16px;width:min(94vw,460px);max-height:92vh;overflow:auto;padding:18px;font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif}'+
     '#licbox h2{margin:0 0 4px;font-size:19px}#licbox .m{color:var(--mut,#667085);font-size:13px}#licbox .r{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line,#d0d5dd)}'+
@@ -115,10 +151,13 @@ const LIC=(()=>{
   function bar(){
     if(typeof document==='undefined'||!document.body)return;
     css();let b=document.getElementById('licbar');const m=msg();
-    if(!m){if(b)b.remove();return}
-    if(!b){b=document.createElement('div');b.id='licbar';b.setAttribute('role','status');document.body.appendChild(b)}
-    b.className=m.k;b.innerHTML='<span>'+esc(m.t)+'</span><button type="button">'+(m.pay?'Ver / pagar':'Detalhes')+'</button>';
-    b.querySelector('button').onclick=()=>open();
+    let hid=false;try{hid=m&&m.k==='warn'&&sessionStorage.getItem('lic_x')===m.t}catch(e){}
+    if(!m||hid){if(b)b.remove();document.documentElement.classList.remove('licb');return}
+    if(!b){b=document.createElement('div');b.id='licbar';b.setAttribute('role','status');document.body.insertBefore(b,document.body.firstChild)}
+    document.documentElement.classList.add('licb');
+    b.className=m.k;b.innerHTML='<span>'+esc(m.t)+'</span><button type="button">'+(m.pay?'Ver / pagar':'Detalhes')+'</button>'+(m.k==='warn'?'<button type="button" class="x" aria-label="Fechar">×</button>':'');
+    const bs=b.querySelectorAll('button');bs[0].onclick=()=>open();
+    if(bs[1])bs[1].onclick=()=>{try{sessionStorage.setItem('lic_x',m.t)}catch(e){}bar()};
   }
   const NOME={off:'Desligada',ok:'Ativa',teste:'Período de teste',aviso:'Ativa (vence em breve)',carencia:'Vencida (em carência)',consulta:'Vencida (somente consulta)',bloqueada:'Bloqueada',isenta:'Isenta',sem_chave:'Sem chave',sem_verif:'Sem conferência',chave_invalida:'Chave não reconhecida'};
   const COR={ok:'#d1fadf;color:#05603a',teste:'#d1e9ff;color:#175cd3',aviso:'#fef0c7;color:#93370d',carencia:'#fee4e2;color:#b42318',consulta:'#fee4e2;color:#b42318',bloqueada:'#fee4e2;color:#b42318',isenta:'#d1fadf;color:#05603a'};
@@ -137,8 +176,8 @@ const LIC=(()=>{
     (x.ate?'<div class="r"><span>Válida até</span><b>'+br(x.ate)+'</b></div>':'')+
     (x.car&&x.st!=='isenta'?'<div class="r"><span>Carência até</span><b>'+br(x.car)+'</b></div>':'')+
     (META.preco>0&&x.st!=='isenta'?'<div class="r"><span>Mensalidade</span><b>'+reais(META.preco)+'</b></div>':'')+
-    (x.iat?'<div class="r"><span>Última conferência</span><b>'+new Date(x.iat*1000).toLocaleString('pt-BR')+'</b></div>':'')+
-    (m?'<p style="margin:10px 0 0">'+esc(m.t)+'</p>':'')+
+    (x.iat?'<div class="r"><span>Última conferência</span><b>'+new Date(x.iat*1000).toLocaleString('pt-BR')+'</b></div>':'')+(led()?'<div class="r"><span>Central de licenças</span><b><i style="display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:'+({v:'#2ecc71',a:'#f5a623',r:'#e5484d',c:'#98a2b3'})[led().c]+'"></i>'+({v:'Conectada',a:'Atenção',r:'Sem conferir',c:'Sem chave'})[led().c]+'</b></div>':'')+
+    (m?'<p style="margin:10px 0 0">'+esc(m.t)+'</p>':'')+(DBG&&adm&&(x.st==='sem_verif'||x.st==='consulta'||x.st==='chave_invalida')?'<p class="m" style="margin:6px 0 0">Detalhe técnico: '+esc(DBG)+'</p>':'')+
     '<div id="licpix"></div>'+
     (adm?'<label style="display:block;margin-top:12px;font-weight:700;font-size:13px">Chave de licença</label><input id="lic_k" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" value="'+esc(chave)+'"><button class="b g" type="button" id="lic_sv">Salvar chave</button>':'')+
     '<div style="margin-top:8px">'+(pagar?'<button class="b" type="button" id="lic_pg">Pagar mensalidade (Pix)</button>':'')+'<button class="b g" type="button" id="lic_vf">Verificar agora</button><button class="b g" type="button" id="lic_x">Fechar</button></div>'+
@@ -179,6 +218,6 @@ const LIC=(()=>{
   }
   return{init,refresh,open,close,pode,state:()=>S,msg,
     guard(op){if(pode())return true;open('Modo somente consulta: '+(op||'esta ação')+' volta a funcionar quando a licença estiver em dia.');return false},
-    _t:{calc,verify,ymd,dd,setKey:k=>{chave=k},setTok:t=>{tok=t}}};
+    led,_t:{calc,verify,ymd,dd,setKey:k=>{chave=k},setTok:t=>{tok=t}}};
 })();
 /*LIC-END*/

@@ -8,6 +8,7 @@
 // A resposta de "check" vem ASSINADA (ECDSA P-256): o app confere com a chave pública e não aceita resposta forjada.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+let FN = "licenca"; // endereço real desta função (o Supabase às vezes cria com outro nome, ex.: dynamic-processor); lido da URL de cada chamada
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -85,7 +86,7 @@ async function assinar(payload: Record<string, unknown>) {
 }
 
 // ---------- estado da licença ----------
-type Plano = { id: string; nome: string; preco_centavos: number; dias_teste: number; dias_carencia: number; off_dias: number; caixas?: number } | null;
+type Plano = { id: string; nome: string; preco_centavos: number; dias_teste: number; dias_carencia: number; off_dias: number } | null;
 type Cli = Record<string, any>;
 function estado(c: Cli, pl: Plano, hoje = todayBrt()) {
   const car = pl?.dias_carencia ?? 5, off = pl?.off_dias ?? 10;
@@ -99,13 +100,6 @@ function estado(c: Cli, pl: Plano, hoje = todayBrt()) {
   else st = "vencida";
   return { st, ate, car: carAte, dias: diffDays(ate, hoje), off };
 }
-const limiteCx = (c: Cli, pl: Plano) => Math.max(1, Number(c.caixas ?? pl?.caixas ?? 1) || 1);
-const CX_DIAS = 30; // caixa sem conferir há mais que isso deixa de ocupar vaga
-async function caixasAtivos(cid: string) {
-  const corte = new Date(Date.now() - CX_DIAS * 864e5).toISOString();
-  const { data } = await db.from("lic_caixas").select("*").eq("cliente_id", cid).gte("ultimo", corte).order("primeiro");
-  return (data || []) as Cli[];
-}
 async function planoDe(c: Cli): Promise<Plano> {
   if (!c.plan_id) { const { data } = await db.from("lic_plans").select("*").eq("ativo", true).order("created_at").limit(1); return (data?.[0] as Plano) || null; }
   const { data } = await db.from("lic_plans").select("*").eq("id", c.plan_id).maybeSingle();
@@ -115,7 +109,7 @@ async function emitirToken(c: Cli, pl: Plano) {
   const e = estado(c, pl);
   return await assinar({
     v: 1, kid: (await sha(normChave(c.chave))).slice(0, 16), st: e.st, ate: e.ate, car: e.car, off: e.off,
-    loja: c.nome, preco: pl?.preco_centavos ?? 0, cx: limiteCx(c, pl), iat: Math.floor(Date.now() / 1000),
+    loja: c.nome, preco: pl?.preco_centavos ?? 0, iat: Math.floor(Date.now() / 1000),
   });
 }
 
@@ -128,6 +122,17 @@ async function mp(path: string, init: RequestInit = {}) {
     headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", ...(init.headers || {}) },
   });
 }
+// Fim do período que a loja já tem (pago ou teste, o que for maior) — base para somar o próximo mês
+const fimPeriodo = (c: Cli, hoje = todayBrt()) => maxYmd(c.vence_em && c.teste_ate ? maxYmd(c.vence_em, c.teste_ate) : (c.vence_em || c.teste_ate || hoje), hoje);
+// Cancela aqui E no Mercado Pago, para o Pix antigo não poder mais ser pago.
+// (Se mesmo assim alguém pagar um Pix já cancelado, syncFatura reconhece e renova do mesmo jeito.)
+async function cancelarFatura(f: Cli) {
+  const { data } = await db.from("lic_faturas").update({ status: "cancelada" }).eq("id", f.id).eq("status", "pendente").select("id");
+  if (data?.length && f.mp_payment_id) {
+    try { await fetch(MP + "/v1/payments/" + encodeURIComponent(f.mp_payment_id), { method: "PUT", signal: AbortSignal.timeout(6000), headers: { Authorization: `Bearer ${Deno.env.get("MP_ACCESS_TOKEN") || ""}`, "Content-Type": "application/json" }, body: JSON.stringify({ status: "cancelled" }) }); }
+    catch (_) { /* se não der para cancelar lá, o pagamento tardio ainda é aceito */ }
+  }
+}
 const faturaPub = (f: Cli) => ({
   id: f.id, ref: f.ref, valor_centavos: f.valor_centavos, venc: f.venc, status: f.status,
   qr_code: f.qr_code, qr_base64: f.qr_base64, expira_em: f.expira_em, paga_em: f.paga_em,
@@ -139,10 +144,9 @@ async function garantirFatura(c: Cli, pl: Plano): Promise<{ ok: true; fatura: Cl
   const { data: abertas } = await db.from("lic_faturas").select("*").eq("cliente_id", c.id).eq("status", "pendente").order("created_at", { ascending: false });
   const ok = (abertas || []).find((f) => f.qr_code && f.expira_em && new Date(f.expira_em).getTime() > Date.now() + 36 * 3600 * 1000 && f.valor_centavos === preco);
   if (ok) return { ok: true, fatura: ok };
-  for (const f of abertas || []) await db.from("lic_faturas").update({ status: "cancelada" }).eq("id", f.id).eq("status", "pendente");
   if (!Deno.env.get("MP_ACCESS_TOKEN")) return { ok: false, erro: "Mercado Pago não configurado no servidor de licenças (falta MP_ACCESS_TOKEN)." };
-  const hoje = todayBrt();
-  const base = maxYmd(c.vence_em || c.teste_ate || hoje, hoje), novo = addMonths(base, 1), ref = novo.slice(0, 7);
+  for (const f of abertas || []) await cancelarFatura(f);
+  const base = fimPeriodo(c), novo = addMonths(base, 1), ref = novo.slice(0, 7);
   const id = crypto.randomUUID(), expira = new Date(Date.now() + 7 * 864e5);
   const { error: e1 } = await db.from("lic_faturas").insert({ id, cliente_id: c.id, ref, valor_centavos: preco, status: "pendente", venc: base, expira_em: expira.toISOString() });
   if (e1) return { ok: false, erro: /duplicate|unique/i.test(e1.message) ? `Já existe uma cobrança paga para ${ref}. Use "Dar cortesia" se quiser estender o prazo.` : "Não foi possível criar a cobrança: " + e1.message };
@@ -150,7 +154,7 @@ async function garantirFatura(c: Cli, pl: Plano): Promise<{ ok: true; fatura: Cl
   const body = {
     transaction_amount: Math.round(preco) / 100, description: `Mensalidade ${String(pl?.nome || "")} - ${c.nome}`.slice(0, 80),
     payment_method_id: "pix", payer: { email, first_name: String(c.nome || "Cliente").split(" ")[0].slice(0, 40) },
-    date_of_expiration: brt(expira), notification_url: `${Deno.env.get("SUPABASE_URL")}/functions/v1/licenca?hook=1`, external_reference: "lic:" + id,
+    date_of_expiration: brt(expira), notification_url: `${Deno.env.get("SUPABASE_URL")}/functions/v1/${FN}?hook=1`, external_reference: "lic:" + id,
   };
   let p: any = {}, r: Response;
   try { r = await mp("/v1/payments", { method: "POST", headers: { "X-Idempotency-Key": id }, body: JSON.stringify(body) }); p = await r.json().catch(() => ({})); }
@@ -164,18 +168,27 @@ async function garantirFatura(c: Cli, pl: Plano): Promise<{ ok: true; fatura: Cl
   await ev(c.id, "fatura_criada", { id, ref, valor_centavos: preco });
   return { ok: true, fatura: f };
 }
-// Marca como paga UMA vez e renova a licença (um mês a partir do fim do período atual ou de hoje, o que for maior)
+// Marca como paga UMA vez e renova a licença (um mês a partir do fim do período atual ou de hoje, o que for maior).
+// Aceita também cobrança "cancelada": o Pix pode ter sido pago depois de trocado/cancelado aqui — o dinheiro entrou, a loja renova.
 async function marcarPaga(f: Cli, forma: string, pagaEm?: string) {
-  const { data: up } = await db.from("lic_faturas").update({ status: "paga", paga_em: pagaEm || new Date().toISOString(), forma }).eq("id", f.id).eq("status", "pendente").select("*");
-  if (!up?.length) return false; // outro aviso já tratou
   const { data: c } = await db.from("lic_clientes").select("*").eq("id", f.cliente_id).single();
-  const hoje = todayBrt(), base = maxYmd(c.vence_em || c.teste_ate || hoje, hoje), novo = addMonths(base, 1);
+  if (!c) return false;
+  const novo = addMonths(fimPeriodo(c), 1), tardio = f.status === "cancelada";
+  // as outras cobranças em aberto desta loja perdem o sentido (já pagou)
+  const { data: outras } = await db.from("lic_faturas").select("*").eq("cliente_id", c.id).eq("status", "pendente").neq("id", f.id);
+  for (const o of outras || []) await cancelarFatura(o);
+  const base = { status: "paga", paga_em: pagaEm || new Date().toISOString(), forma };
+  // grava o mês que de fato passou a cobrir; se isso esbarrar em outra cobrança, grava sem mudar o mês
+  let r = await db.from("lic_faturas").update({ ...base, ref: novo.slice(0, 7) }).eq("id", f.id).in("status", ["pendente", "cancelada"]).select("id");
+  if (r.error) r = await db.from("lic_faturas").update(base).eq("id", f.id).in("status", ["pendente", "cancelada"]).select("id");
+  if (r.error) { await ev(c.id, "erro_pagamento", { fatura: f.id, mp: f.mp_payment_id, erro: r.error.message, valor_centavos: f.valor_centavos }); return false; }
+  if (!r.data?.length) return false; // outro aviso já tratou
   await db.from("lic_clientes").update({ vence_em: novo }).eq("id", c.id);
-  await ev(c.id, "paga", { fatura: f.id, ref: f.ref, forma, vence_em: novo });
+  await ev(c.id, "paga", { fatura: f.id, ref: novo.slice(0, 7), forma, vence_em: novo, valor_centavos: f.valor_centavos, ...(tardio ? { tardio: true } : {}) });
   return true;
 }
 async function syncFatura(f: Cli) {
-  if (f.status !== "pendente" || !f.mp_payment_id) return f;
+  if (f.status === "paga" || !f.mp_payment_id) return f;
   try {
     const r = await mp("/v1/payments/" + encodeURIComponent(f.mp_payment_id));
     if (!r.ok) return f;
@@ -207,17 +220,6 @@ async function acaoCheck(b: Record<string, any>) {
   if (b.ver) upd.ultima_versao = String(b.ver).slice(0, 20);
   // primeiro contato: o teste começa agora
   if (!c.teste_ate && !c.vence_em) { upd.teste_ate = addDays(todayBrt(), pl?.dias_teste ?? 14); c.teste_ate = upd.teste_ate; }
-  // limite de caixas: cada computador manda o seu identificador; acima do limite a central recusa (409)
-  const lim = limiteCx(c, pl);
-  const dev = String(b.caixa || "").trim().slice(0, 64);
-  let usados = (await caixasAtivos(c.id)).length;
-  if (dev) {
-    const { data: ja } = await db.from("lic_caixas").select("id").eq("cliente_id", c.id).eq("dev", dev).maybeSingle();
-    const dados = { nome: String(b.cn || "").slice(0, 60) || null, app: String(b.app || "").slice(0, 20) || null, versao: String(b.ver || "").slice(0, 20) || null, ultimo: new Date().toISOString() };
-    if (ja) await db.from("lic_caixas").update(dados).eq("id", ja.id);
-    else if (usados < lim) { await db.from("lic_caixas").insert({ cliente_id: c.id, dev, ...dados }); usados++; await ev(c.id, "caixa_nova", { dev: dev.slice(0, 8), nome: dados.nome }); }
-    else return json({ ok: false, erro: `Limite de ${lim} caixa(s) desta licença já está em uso (${usados}). Libere um caixa no painel ou contrate mais caixas.`, limite: lim, usados }, 409);
-  }
   await db.from("lic_clientes").update(upd).eq("id", c.id);
   const e = estado(c, pl);
   // a cobrança do mês fica pronta uns 7 dias antes (ou já em atraso), sem a loja precisar pedir
@@ -226,7 +228,7 @@ async function acaoCheck(b: Record<string, any>) {
     try { const g = await garantirFatura(c, pl); if (g.ok) fat = g.fatura; } catch (_) { /* a loja ainda consegue pedir depois */ }
   }
   return json({
-    ok: true, token: await emitirToken(c, pl), estado: e, loja: c.nome, plano: pl?.nome || "", preco_centavos: pl?.preco_centavos ?? 0, caixas: { limite: lim, usados },
+    ok: true, token: await emitirToken(c, pl), estado: e, loja: c.nome, plano: pl?.nome || "", preco_centavos: pl?.preco_centavos ?? 0,
     fatura: fat ? { id: fat.id, valor_centavos: fat.valor_centavos, venc: fat.venc } : null,
   });
 }
@@ -281,13 +283,11 @@ async function listar() {
     db.from("lic_faturas").select("*").order("created_at", { ascending: false }).limit(500),
   ]);
   const hoje = todayBrt();
-  const corte = new Date(Date.now() - CX_DIAS * 864e5).toISOString();
-  const { data: cxs } = await db.from("lic_caixas").select("cliente_id").gte("ultimo", corte);
   const out = (cs || []).map((c) => {
     const pl = (pls || []).find((p) => p.id === c.plan_id) || (pls || []).find((p) => p.ativo) || null;
     const aberta = (fs || []).find((f) => f.cliente_id === c.id && f.status === "pendente") || null;
     const ultima = (fs || []).find((f) => f.cliente_id === c.id && f.status === "paga") || null;
-    return { ...c, caixas_limite: limiteCx(c, pl as Plano), caixas_usados: (cxs || []).filter((x) => x.cliente_id === c.id).length, estado: estado(c, pl as Plano, hoje), plano: pl?.nome || "", preco_centavos: pl?.preco_centavos ?? 0, fatura_aberta: aberta ? faturaPub(aberta) : null, ultima_paga: ultima ? { ref: ultima.ref, paga_em: ultima.paga_em } : null };
+    return { ...c, estado: estado(c, pl as Plano, hoje), plano: pl?.nome || "", preco_centavos: pl?.preco_centavos ?? 0, fatura_aberta: aberta ? faturaPub(aberta) : null, ultima_paga: ultima ? { ref: ultima.ref, paga_em: ultima.paga_em } : null };
   });
   return { clientes: out, planos: pls || [] };
 }
@@ -295,6 +295,7 @@ async function listar() {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const url = new URL(req.url);
+  FN = url.pathname.split("/").filter(Boolean).pop() || "licenca";
   try {
     if (url.searchParams.get("hook") === "1") return await acaoHook(req, url);
     if (req.method !== "POST") return json({ ok: false, erro: "Use POST." }, 405);
@@ -311,11 +312,18 @@ Deno.serve(async (req) => {
     const adm = await adminEmail(req);
     if (!adm) return json({ ok: false, erro: Deno.env.get("LIC_ADMIN_EMAILS") ? "Este usuário não é administrador de licenças." : "Defina o segredo LIC_ADMIN_EMAILS na função." }, 403);
 
-    if (a === "admin_init") { const k = await keys(true); return json({ ok: true, pub: k!.pubJwk, mp: !!Deno.env.get("MP_ACCESS_TOKEN"), url: `${Deno.env.get("SUPABASE_URL")}/functions/v1/licenca` }); }
+    if (a === "admin_init") { const k = await keys(true); return json({ ok: true, pub: k!.pubJwk, mp: !!Deno.env.get("MP_ACCESS_TOKEN"), url: `${Deno.env.get("SUPABASE_URL")}/functions/v1/${FN}` }); }
     if (a === "listar") return json({ ok: true, ...(await listar()) });
+    if (a === "atividade") { // últimos acontecimentos de todas as lojas (pagou, cobrança criada, bloqueio...) para o painel avisar
+      const { data: evs } = await db.from("lic_eventos").select("id,cliente_id,tipo,detalhe,em").order("id", { ascending: false }).limit(40);
+      const ids = [...new Set((evs || []).map((e: Cli) => e.cliente_id).filter(Boolean))];
+      const { data: cs } = ids.length ? await db.from("lic_clientes").select("id,nome").in("id", ids) : { data: [] };
+      const nome = new Map((cs || []).map((c: Cli) => [c.id, c.nome]));
+      return json({ ok: true, eventos: (evs || []).map((e: Cli) => ({ id: e.id, tipo: e.tipo, em: e.em, loja: nome.get(e.cliente_id) || "", ref: e.detalhe?.ref || null, forma: e.detalhe?.forma || null, valor_centavos: e.detalhe?.valor_centavos ?? null, vence_em: e.detalhe?.vence_em || null, tardio: !!e.detalhe?.tardio })) });
+    }
 
     if (a === "plano_salvar") {
-      const row = { nome: String(b.nome || "").trim().slice(0, 60), preco_centavos: Math.max(0, Math.round(Number(b.preco_centavos) || 0)), dias_teste: Math.min(90, Math.max(0, Math.round(Number(b.dias_teste) || 0))), dias_carencia: Math.min(30, Math.max(0, Math.round(Number(b.dias_carencia) || 0))), off_dias: Math.min(60, Math.max(1, Math.round(Number(b.off_dias) || 10))), caixas: Math.min(500, Math.max(1, Math.round(Number(b.caixas) || 1))) };
+      const row = { nome: String(b.nome || "").trim().slice(0, 60), preco_centavos: Math.max(0, Math.round(Number(b.preco_centavos) || 0)), dias_teste: Math.min(90, Math.max(0, Math.round(Number(b.dias_teste) || 0))), dias_carencia: Math.min(30, Math.max(0, Math.round(Number(b.dias_carencia) || 0))), off_dias: Math.min(60, Math.max(1, Math.round(Number(b.off_dias) || 10))) };
       if (!row.nome) return json({ ok: false, erro: "Dê um nome ao plano." }, 422);
       const q = b.id ? db.from("lic_plans").update(row).eq("id", b.id) : db.from("lic_plans").insert(row);
       const { error } = await q; return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true });
@@ -325,7 +333,6 @@ Deno.serve(async (req) => {
         nome: String(b.nome || "").trim().slice(0, 120), cnpj: String(b.cnpj || "").replace(/\D/g, "").slice(0, 14) || null,
         contato: String(b.contato || "").trim().slice(0, 80) || null, fone: String(b.fone || "").replace(/\D/g, "").slice(0, 15) || null,
         email: String(b.email || "").trim().slice(0, 120) || null, obs: String(b.obs || "").trim().slice(0, 500) || null, plan_id: b.plan_id || null,
-        caixas: Number(b.caixas) > 0 ? Math.min(500, Math.round(Number(b.caixas))) : null,
       };
       if (!row.nome) return json({ ok: false, erro: "Informe o nome da loja." }, 422);
       if (b.id) { const { error } = await db.from("lic_clientes").update(row).eq("id", b.id); return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true }); }
@@ -361,15 +368,6 @@ Deno.serve(async (req) => {
       const g = await garantirFatura(c, await planoDe(c));
       return g.ok ? json({ ok: true, fatura: faturaPub(g.fatura) }) : json({ ok: false, erro: g.erro }, 422);
     }
-    if (a === "caixas") {
-      const { data } = await db.from("lic_caixas").select("*").eq("cliente_id", b.id).order("primeiro");
-      return json({ ok: true, caixas: data || [], dias: CX_DIAS });
-    }
-    if (a === "caixa_liberar") { // libera a vaga: o caixa volta a se registrar quando conferir de novo (se houver vaga)
-      const { error } = await db.from("lic_caixas").delete().eq("id", b.id);
-      if (error) return json({ ok: false, erro: error.message }, 422);
-      await ev(b.cliente_id || null, "caixa_liberada", { por: adm }); return json({ ok: true });
-    }
     if (a === "faturas") {
       const { data } = await db.from("lic_faturas").select("*").eq("cliente_id", b.id).order("created_at", { ascending: false }).limit(24);
       const { data: evs } = await db.from("lic_eventos").select("*").eq("cliente_id", b.id).order("em", { ascending: false }).limit(30);
@@ -386,7 +384,9 @@ Deno.serve(async (req) => {
       return json({ ok: true, renovado: ok });
     }
     if (a === "fatura_cancelar") {
-      await db.from("lic_faturas").update({ status: "cancelada" }).eq("id", b.id).eq("status", "pendente"); return json({ ok: true });
+      const { data: f } = await db.from("lic_faturas").select("*").eq("id", b.id).maybeSingle();
+      if (f) await cancelarFatura(f);
+      return json({ ok: true });
     }
     if (a === "cliente_excluir") {
       const { error } = await db.from("lic_clientes").delete().eq("id", b.id); return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true });

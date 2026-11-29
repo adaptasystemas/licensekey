@@ -85,20 +85,3 @@ alter table lic_segredos enable row level security;
 insert into lic_plans(nome, preco_centavos, dias_teste, dias_carencia, off_dias)
 select 'Completo', 9900, 14, 5, 10
 where not exists (select 1 from lic_plans);
-
--- ===== LIMITE DE CAIXAS (v2) =====
-alter table lic_plans add column if not exists caixas int not null default 1 check (caixas between 1 and 500);
-alter table lic_clientes add column if not exists caixas int check (caixas is null or caixas between 1 and 500);  -- vazio = vale o do plano
-create table if not exists lic_caixas(
-  id uuid primary key default gen_random_uuid(),
-  cliente_id uuid not null references lic_clientes(id) on delete cascade,
-  dev text not null,                 -- identificador do computador/caixa (gerado pelo sistema)
-  nome text,
-  app text,
-  versao text,
-  primeiro timestamptz not null default now(),
-  ultimo timestamptz not null default now(),
-  unique (cliente_id, dev)
-);
-create index if not exists lic_caixas_cli on lic_caixas(cliente_id, ultimo desc);
-alter table lic_caixas enable row level security;

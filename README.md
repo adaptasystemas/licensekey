@@ -24,5 +24,15 @@ Teste 14 dias, carência 5 dias, depois somente consulta (não registra venda ne
 ## Segurança
 A resposta do servidor é assinada (ECDSA P-256); a chave privada fica só no servidor. Token de outra loja ou alterado é rejeitado.
 
+## Teste real do Pix (fazer antes de vender)
+1. No painel, a loja de teste deve ter um e-mail que **não** seja o da conta do Mercado Pago (o MP recusa "pagar a si mesmo"). Se a loja não tiver e-mail, defina `MP_PAYER_EMAIL` com outro e-mail.
+2. No app da loja: Licença > **Pagar mensalidade (Pix)**. Pague pelo app de **outro banco** (não pela mesma conta do Mercado Pago que recebe).
+3. Em até 1 minuto o app deve mostrar "Pagamento confirmado" e o painel, em Atividade, "pagou … válida até …" (vencimento + 1 mês).
+4. Se não renovar: no painel, abra a loja > **Ver Pix** > **Conferir pagamento** (busca no MP na hora). Se aí renovar, o webhook não está chegando: confira a URL `…/licenca?hook=1` no Mercado Pago e o Verify JWT desligado.
+
+## Mudanças
+- **29/11/2026 — painel 1.4.9:** opção "Manter conectado neste computador" na tela de entrada. Marcada: a sessão não cai por inatividade e continua ao reabrir o app, até clicar em Sair. Desmarcada: igual antes (sai sozinha após o tempo do menu Sessão). Clicar em Sair ou mudar o menu Sessão desliga a opção.
+- **25/11/2026 — função licenca + painel 1.4.8:** Pix antigo pago depois de substituído (troca de preço, cobrança refeita perto de expirar ou "Cancelar" no painel) agora é aceito e renova a licença; antes o dinheiro entrava e a loja não renovava. Ao cancelar/trocar uma cobrança, o Pix também é cancelado no Mercado Pago. Se um pagamento não puder ser registrado, aparece ⚠️ em Atividade.
+
 ## Aviso
 Testado apenas de forma simulada; faça um pagamento real de teste antes de vender. Contrato de licença e nota fiscal da mensalidade exigem advogado e contador.
