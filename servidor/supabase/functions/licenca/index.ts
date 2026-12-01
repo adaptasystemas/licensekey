@@ -305,6 +305,12 @@ Deno.serve(async (req) => {
     // públicas
     if (a === "pub") { const k = await keys(false); return k ? json({ ok: true, pub: k.pubJwk }) : json({ ok: false, erro: "Servidor de licenças ainda sem chave de assinatura." }, 503); }
     if (a === "check") return await acaoCheck(b);
+    if (a === "lojas") { // usada pelo GitHub Actions para montar o app de cada loja (só dados públicos)
+      const t = Deno.env.get("LIC_LOJAS_TOKEN");
+      if (!t || String(b.token || "") !== t) return json({ ok: false, erro: "Não autorizado." }, 403);
+      const { data } = await db.from("lic_clientes").select("slug,nome,sb_url,sb_anon,situacao").not("slug", "is", null).not("sb_url", "is", null).not("sb_anon", "is", null);
+      return json({ ok: true, lojas: (data || []).filter((c) => c.situacao !== "bloqueada").map((c) => ({ slug: c.slug, nome: c.nome, sbUrl: c.sb_url, sbKey: c.sb_anon })) });
+    }
     if (a === "fatura") return await acaoFatura(b);
     if (a === "fatura_status") return await acaoFaturaStatus(b);
 
@@ -332,7 +338,10 @@ Deno.serve(async (req) => {
       const row: Record<string, unknown> = {
         nome: String(b.nome || "").trim().slice(0, 120), cnpj: String(b.cnpj || "").replace(/\D/g, "").slice(0, 14) || null,
         contato: String(b.contato || "").trim().slice(0, 80) || null, fone: String(b.fone || "").replace(/\D/g, "").slice(0, 15) || null,
-        email: String(b.email || "").trim().slice(0, 120) || null, obs: String(b.obs || "").trim().slice(0, 500) || null, plan_id: b.plan_id || null,
+        email: String(b.email || "").trim().slice(0, 120) || null,
+        slug: String(b.slug || "").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) || null,
+        sb_url: /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(String(b.sb_url || "").trim()) ? String(b.sb_url).trim().replace(/\/$/, "") : null,
+        sb_anon: String(b.sb_anon || "").trim().slice(0, 600) || null, obs: String(b.obs || "").trim().slice(0, 500) || null, plan_id: b.plan_id || null,
       };
       if (!row.nome) return json({ ok: false, erro: "Informe o nome da loja." }, 422);
       if (b.id) { const { error } = await db.from("lic_clientes").update(row).eq("id", b.id); return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true }); }
@@ -348,6 +357,17 @@ Deno.serve(async (req) => {
       const { error } = await db.from("lic_clientes").update({ situacao: m[String(b.acao)] }).eq("id", b.id);
       if (error) return json({ ok: false, erro: error.message }, 422);
       await ev(b.id, "situacao_" + b.acao, { por: adm }); return json({ ok: true });
+    }
+    if (a === "ativacao_gerar") { // código de primeiro acesso do app da loja (só o hash vai para o banco da loja)
+      const { data: c } = await db.from("lic_clientes").select("id,nome").eq("id", b.id).maybeSingle();
+      if (!c) return json({ ok: false, erro: "Loja não encontrada." }, 404);
+      const dias = Math.min(60, Math.max(1, Math.round(Number(b.dias) || 14)));
+      const al = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", r = crypto.getRandomValues(new Uint8Array(16));
+      const cod = [...r].map((x) => al[x % al.length]).join("").match(/.{4}/g)!.join("-");
+      const hash = await sha(normChave(cod));
+      await db.from("lic_clientes").update({ ativ_hash: hash, ativ_exp: new Date(Date.now() + dias * 864e5).toISOString() }).eq("id", c.id);
+      await ev(c.id, "ativacao_gerada", { por: adm, dias });
+      return json({ ok: true, codigo: cod, dias, sql: `select ativar_loja('${hash}', ${dias});` });
     }
     if (a === "cliente_estender") { // cortesia: soma dias ao fim do período atual
       const dias = Math.round(Number(b.dias) || 0);

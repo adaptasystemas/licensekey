@@ -85,3 +85,11 @@ alter table lic_segredos enable row level security;
 insert into lic_plans(nome, preco_centavos, dias_teste, dias_carencia, off_dias)
 select 'Completo', 9900, 14, 5, 10
 where not exists (select 1 from lic_plans);
+
+-- App da loja online (Gestão + PDV): cadastro da empresa e código de primeiro acesso
+alter table lic_clientes add column if not exists slug text unique;
+alter table lic_clientes add column if not exists sb_url text;
+alter table lic_clientes add column if not exists sb_anon text;     -- chave PÚBLICA (anon/publishable) do Supabase da loja; nunca a service_role
+alter table lic_clientes add column if not exists ativ_hash text;   -- SHA-256 do código de ativação (o código em si não é guardado)
+alter table lic_clientes add column if not exists ativ_exp timestamptz;
+-- Segredo da função: LIC_LOJAS_TOKEN (qualquer texto longo) — o GitHub Actions usa para listar as lojas.
