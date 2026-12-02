@@ -294,6 +294,7 @@ function abrir(id){
    <button class="s" onclick="editar('${id}')">Editar</button>
    <button onclick="cobrar('${id}')">Gerar cobrança Pix</button>
    <button class="g" onclick="cortesia('${id}')">Dar cortesia (dias)</button>
+   <button class="s" onclick="tecnico('${id}')">Código do técnico</button>
    ${c.situacao==='bloqueada'?`<button class="g" onclick="acao('${id}','liberar')">Liberar</button>`:`<button class="r" onclick="acao('${id}','bloquear')">Bloquear</button>`}
    ${c.situacao==='isenta'?`<button class="s" onclick="acao('${id}','normal')">Voltar a cobrar</button>`:`<button class="s" onclick="acao('${id}','isentar')">Isentar</button>`}
   </div><div id="hist" class="mut" style="margin-top:14px">Carregando histórico…</div>
@@ -314,6 +315,16 @@ async function ativacao(id){
     <p class="mut">2) Entregue este código ao dono (vale ${j.dias} dias, usa uma vez). Ele abre o app, toca em <b>Primeiro acesso</b> e cria o próprio e-mail e senha:</p>
     <div class="row"><span class="key grow">${esc(j.codigo)}</span><button class="s" onclick="copiar('${esc(j.codigo)}')">Copiar</button></div>
     <p class="mut" style="font-size:12px">Guarde o código agora: ele não fica salvo e não aparece de novo.</p>
+    <div class="row"><button class="s" onclick="abrir('${id}')">Voltar</button></div>`)})}
+async function tecnico(id,horas){
+  if(!horas){modal(`<h3 style="margin-top:0">Código do técnico</h3>
+    <p class="mut">Abre a área <b>Avançado</b> (fiscal, certificado, séries) no PC da loja. Vale só para esta loja e vence sozinho. Por quanto tempo?</p>
+    <div class="row"><button onclick="tecnico('${id}',1)">1 hora</button><button onclick="tecnico('${id}',4)">4 horas</button><button onclick="tecnico('${id}',24)">24 horas</button><button class="s" onclick="abrir('${id}')">Voltar</button></div>`);return}
+  await tenta(async()=>{const j=await api('tecnico_codigo',{id,horas});
+    modal(`<h3 style="margin-top:0">Código do técnico (${j.horas} h)</h3>
+    <p class="mut">Na loja: Gestão › Configurações, clique 5 vezes na versão (rodapé) e cole o código.</p>
+    <div class="row"><span class="key grow" style="font-size:11px;word-break:break-all">${esc(j.codigo)}</span><button class="s" onclick="copiar(${esc(JSON.stringify(j.codigo))})">Copiar</button></div>
+    <p class="mut" style="font-size:12px">Não fica salvo. Para outro, gere de novo.</p>
     <div class="row"><button class="s" onclick="abrir('${id}')">Voltar</button></div>`)})}
 async function novaChave(id){if(!confirm('Gerar outra chave? A loja precisará digitar a nova chave.'))return;
   await tenta(async()=>{const j=await api('chave_nova',{id});await carregar();abrir(id)},'Nova chave gerada')}

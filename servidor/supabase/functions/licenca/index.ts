@@ -369,6 +369,15 @@ Deno.serve(async (req) => {
       await ev(c.id, "ativacao_gerada", { por: adm, dias });
       return json({ ok: true, codigo: cod, dias, sql: `select ativar_loja('${hash}', ${dias});` });
     }
+    if (a === "tecnico_codigo") { // código curto-prazo para o técnico abrir a área Avançada (fiscal, certificado, séries) no PC da loja
+      const { data: c } = await db.from("lic_clientes").select("id,nome,chave").eq("id", b.id).maybeSingle();
+      if (!c || !c.chave) return json({ ok: false, erro: "Loja não encontrada." }, 404);
+      const horas = Math.min(24, Math.max(1, Math.round(Number(b.horas) || 2)));
+      const iat = Math.floor(Date.now() / 1000);
+      const cod = "T1." + await assinar({ v: 1, t: "tec", kid: (await sha(normChave(c.chave))).slice(0, 16), iat, exp: iat + horas * 3600, por: adm });
+      await ev(c.id, "tecnico_codigo", { por: adm, horas });
+      return json({ ok: true, codigo: cod, horas });
+    }
     if (a === "cliente_estender") { // cortesia: soma dias ao fim do período atual
       const dias = Math.round(Number(b.dias) || 0);
       if (dias < 1 || dias > 365) return json({ ok: false, erro: "Informe de 1 a 365 dias." }, 422);
