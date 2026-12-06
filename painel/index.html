@@ -62,7 +62,7 @@ code{background:var(--soft);padding:2px 5px;border-radius:6px;word-break:break-a
 .tb button{display:inline-flex;align-items:center;gap:7px;border-radius:12px;padding:10px 15px;transition:transform .12s,box-shadow .12s,filter .12s}
 .tb button:hover{transform:translateY(-1px);filter:brightness(1.04)}.tb button:active{transform:none}
 .tb button.pri{box-shadow:0 4px 12px rgba(29,78,216,.28)}
-.tb .ic{font-size:15px;line-height:1}.tb .sp{flex:1}
+.tb .ic{width:17px;height:17px;flex:none}.tb .sp{flex:1}
 .kpi{cursor:pointer;transition:transform .12s,box-shadow .12s}.kpi:hover{transform:translateY(-2px);box-shadow:0 5px 14px rgba(16,24,40,.12)}
 .kpi.on{outline:2px solid var(--pri);outline-offset:1px}.kpi.nc{cursor:default}.kpi.nc:hover{transform:none;box-shadow:none}
 .lista .cli{border-left:4px solid var(--bd);border-radius:12px;padding:12px 12px;margin:3px 0;border-top:0;transition:background .12s,box-shadow .12s}
@@ -159,12 +159,14 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
 <select id="selIdle" onchange="setPref('idle',this.value)" aria-label="Tempo de sessão"><option value="0">Sessão: sem limite</option><option value="5">Sessão: 5 min</option><option value="10">Sessão: 10 min</option><option value="15">Sessão: 15 min</option><option value="30">Sessão: 30 min</option><option value="60">Sessão: 60 min</option><option value="120">Sessão: 2 h</option></select>
 <select id="selLay" onchange="setPref('lay',this.value)" aria-label="Layout"><option value="lista">Layout: Lista</option><option value="cartoes">Layout: Cartões</option><option value="compacto">Layout: Compacto</option></select>
 <button class="s" id="bInst" style="display:none" onclick="instalar()">Instalar app</button><span id="who" class="mut" style="color:inherit;opacity:.8"></span><button class="s" id="bSair" style="display:none" onclick="sair()">Sair</button></header>
-<main id="app"></main><footer>Painel de licenças v1.5.4 · AdaptaSys</footer>
+<main id="app"></main><footer>Painel de licenças v1.5.5 · AdaptaSys</footer>
 <div class="ov" id="ov"><div class="box" id="box"></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const IC=(p)=>`<svg class="ic" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const ICONES={mais:IC('<path d="M12 5v14M5 12h14"/>'),rel:IC('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),plano:IC('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>'),srv:IC('<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/>'),somOn:IC('<path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7"/><path d="M10 20a2 2 0 0 0 4 0"/>'),somOff:IC('<path d="M6 9a6 6 0 0 1 9-5.2M18 9c0 3 .6 4.8 1.2 5.8M4 16s2-1 2-7"/><path d="M10 20a2 2 0 0 0 4 0M3 3l18 18"/>'),baixar:IC('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>')};
 const brl=c=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const dt=d=>d?String(d).slice(0,10).split('-').reverse().join('/'):'—';
 const LS={get(k){try{return localStorage.getItem(k)||''}catch(e){return ''}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
@@ -269,7 +271,7 @@ function lista(){
    <div class="grow"><b style="font-size:18px">${DATA.clientes.length} loja(s)</b><div class="kpis"><div class="kpi k-ok${FILT==='ativa'?' on':''}" onclick="kfil('ativa')" title="Filtrar"><b>${cont('ativa')}</b><span>Em dia</span></div><div class="kpi k-in${FILT==='teste'?' on':''}" onclick="kfil('teste')" title="Filtrar"><b>${cont('teste')}</b><span>Teste</span></div><div class="kpi k-wa${FILT==='carencia'?' on':''}" onclick="kfil('carencia')" title="Filtrar"><b>${cont('carencia')}</b><span>Carência</span></div><div class="kpi k-ba${FILT==='vencida'?' on':''}" onclick="kfil('vencida')" title="Filtrar"><b>${cont('vencida')}</b><span>Vencidas</span></div><div class="kpi k-ba${FILT==='bloqueada'?' on':''}" onclick="kfil('bloqueada')" title="Filtrar"><b>${cont('bloqueada')}</b><span>Bloqueadas</span></div><div class="kpi k-mo nc"><b>${brl(receita)}</b><span>Por mês (quem paga)</span></div></div>
    <div class="leg"><span><i class="led v"></i>${lc('v')} conectada(s)</span><span><i class="led a"></i>${lc('a')} sem sinal até 3 dias</span><span><i class="led r"></i>${lc('r')} sem sinal há mais</span><span><i class="led"></i>${lc('')} nunca conectou</span></div></div>
   </div>
-   <div class="tb"><button class="pri" onclick="editar()"><span class="ic">＋</span>Nova loja</button><button class="s" onclick="atividade()"><span class="ic">🕘</span>Atividade</button><button class="s" onclick="planos()"><span class="ic">📋</span>Planos</button><button class="s" onclick="infoServidor()"><span class="ic">🖥️</span>Servidor</button><span class="sp"></span><button class="s" id="bSom" onclick="togSom()" title="Aviso sonoro quando uma loja paga">${somTxt()}</button></div>
+   <div class="tb"><button class="pri" onclick="editar()">${ICONES.mais}Nova loja</button><button class="s" onclick="atividade()">${ICONES.rel}Atividade</button><button class="s" onclick="planos()">${ICONES.plano}Planos</button><button class="s" onclick="infoServidor()">${ICONES.srv}Servidor</button><button class="s" onclick="exportar()" title="Baixar uma planilha com todas as lojas e planos (cópia de segurança)">${ICONES.baixar}Exportar</button><span class="sp"></span><button class="s" id="bSom" onclick="togSom()" title="Aviso sonoro quando uma loja paga">${somTxt()}</button></div>
    <div class="row" style="margin-top:10px"><input class="grow" placeholder="Buscar nome, CNPJ ou chave" value="${esc(BUSCA)}" oninput="BUSCA=this.value;lista();this.focus()">
    <select style="width:auto" onchange="FILT=this.value;lista()"><option value="">Todas</option>${Object.keys(ROT).map(k=>`<option value="${k}" ${FILT===k?'selected':''}>${ROT[k]}</option>`).join('')}</select></div></div>
   <div class="card"><div class="lista">${L.map(c=>{const e=c.estado,fa=c.fatura_aberta,l=ledLoja(c),vence=dt(e.ate)+(e.st==='ativa'||e.st==='teste'?' ('+e.dias+' d)':'');return `<div class="cli s-${e.st}">
@@ -461,7 +463,19 @@ function aplicaPrefs(){
   const a=$('#selTema'),b=$('#selLay'),c=$('#selIdle');if(a)a.value=t;if(b)b.value=l;if(c)c.value=String(idleMin());
 }
 function setPref(k,v){if(k==='idle')try{localStorage.removeItem('lp_keep')}catch(e){}LS.set('lp_'+k,v);aplicaPrefs();if(k==='idle')tocou(true);if(DATA&&DATA.clientes&&sess&&$('#app').querySelector('.lista'))lista()}
-function somTxt(){return LS.get('lp_som')==='0'?'<span class="ic">🔕</span>Som: desligado':'<span class="ic">🔔</span>Som: ligado'}
+function somTxt(){return LS.get('lp_som')==='0'?ICONES.somOff+'Som: desligado':ICONES.somOn+'Som: ligado'}
+function csvCel(v){v=v==null?'':String(v);return /[;"\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
+function exportar(){
+  const lin=a=>a.map(csvCel).join(';'),pc=v=>((v||0)/100).toFixed(2).replace('.',','),dx=v=>v?dt(v):'';
+  const L=[['LOJAS'],['Nome','CNPJ','Contato','Telefone','E-mail','Chave de licença','Plano','Preço mensal','Situação','Estado','Início','Teste até','Válida até','Última conferência','Sistema','Observação'],
+   ...DATA.clientes.map(c=>[c.nome,c.cnpj,c.contato,c.fone,c.email,c.chave,c.plano,pc(c.preco_centavos),c.situacao,ROT[c.estado.st]||c.estado.st,dx(c.inicio),dx(c.teste_ate),dx(c.estado.ate||c.vence_em),c.ultimo_check?new Date(c.ultimo_check).toLocaleString('pt-BR'):'',c.ultima_versao||c.ultimo_app,c.obs])];
+  L.push([],['PLANOS'],['Nome','Preço mensal','Dias de teste','Dias de carência','Dias sem internet','Ativo','O que oferece'],
+   ...(DATA.planos||[]).map(p=>[p.nome,pc(p.preco_centavos),p.dias_teste,p.dias_carencia,p.off_dias,p.ativo?'sim':'não',String(p.descricao||'').replace(/\n/g,' | ')]));
+  const txt='\ufeff'+L.map(lin).join('\r\n');
+  const hj=new Date(),nome='adaptasys-lojas-'+hj.getFullYear()+'-'+String(hj.getMonth()+1).padStart(2,'0')+'-'+String(hj.getDate()).padStart(2,'0')+'.csv';
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv;charset=utf-8'}));a.download=nome;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);toast('Planilha gerada: '+nome);
+}
 function togSom(){LS.set('lp_som',LS.get('lp_som')==='0'?'1':'0');const b=$('#bSom');if(b)b.innerHTML=somTxt();if(LS.get('lp_som')!=='0')beep()}
 function beep(){
   if(LS.get('lp_som')==='0')return;
