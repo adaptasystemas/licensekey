@@ -141,7 +141,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
 <select id="selIdle" onchange="setPref('idle',this.value)" aria-label="Tempo de sessão"><option value="0">Sessão: sem limite</option><option value="5">Sessão: 5 min</option><option value="10">Sessão: 10 min</option><option value="15">Sessão: 15 min</option><option value="30">Sessão: 30 min</option><option value="60">Sessão: 60 min</option><option value="120">Sessão: 2 h</option></select>
 <select id="selLay" onchange="setPref('lay',this.value)" aria-label="Layout"><option value="lista">Layout: Lista</option><option value="cartoes">Layout: Cartões</option><option value="compacto">Layout: Compacto</option></select>
 <button class="s" id="bInst" style="display:none" onclick="instalar()">Instalar app</button><span id="who" class="mut" style="color:inherit;opacity:.8"></span><button class="s" id="bSair" style="display:none" onclick="sair()">Sair</button></header>
-<main id="app"></main><footer>Painel de licenças v1.5.0 · AdaptaSys</footer>
+<main id="app"></main><footer>Painel de licenças v1.5.1 · AdaptaSys</footer>
 <div class="ov" id="ov"><div class="box" id="box"></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
@@ -242,7 +242,7 @@ function ledLoja(c){ /* verde: conferiu nas últimas 12 h · amarelo: até 3 dia
   return{c:'r',t:'Sem sinal '+rel+' ('+q+')'+ap};
 }
 function lista(){
-  const L=DATA.clientes.filter(c=>(!FILT||c.estado.st===FILT)&&(!BUSCA||(c.nome+' '+(c.cnpj||'')+' '+c.chave).toLowerCase().includes(BUSCA.toLowerCase())));
+  const L=DATA.clientes.filter(c=>(!FILT||c.estado.st===FILT)&&(!BUSCA||buscaOk(c)));
   const cont=s=>DATA.clientes.filter(c=>c.estado.st===s).length;
   const receita=DATA.clientes.filter(c=>['ativa','carencia'].includes(c.estado.st)).reduce((s,c)=>s+(c.preco_centavos||0),0);
   const lc=k=>DATA.clientes.filter(c=>ledLoja(c).c===k).length;
@@ -258,6 +258,7 @@ function lista(){
    <div class="grow"><b>${esc(c.nome)}<span class="vc">válida até ${vence}</span></b><span class="mut det">${esc(c.plano)} · ${brl(c.preco_centavos||0)} · válida até ${vence}</span><span class="mut det">${esc(l.t)}</span>${fa?`<span class="mut det">Cobrança aberta ${esc(fa.ref)}: ${brl(fa.valor_centavos)}</span>`:''}</div>
    <span class="tag t-${e.st}">${ROT[e.st]||e.st}</span><button class="s" onclick="abrir('${c.id}')">Abrir</button></div>`}).join('')||'<p class="mut">Nenhuma loja.</p>'}</div></div>`;
 }
+function buscaOk(c){const q=BUSCA.toLowerCase().trim(),qd=q.replace(/[.\/\s-]/g,'');return (c.nome+' '+(c.cnpj||'')+' '+c.chave).toLowerCase().includes(q)||(qd.length>2&&(c.cnpj||'').toLowerCase().includes(qd))}
 function modal(h){$('#box').innerHTML=h;$('#ov').classList.add('on')}
 function fechar(){$('#ov').classList.remove('on')}
 $('#ov').addEventListener('mousedown',e=>{if(e.target.id==='ov')fechar()});
@@ -269,8 +270,9 @@ function editar(id){
   const c=id?DATA.clientes.find(x=>x.id===id):{};
   modal(`<h3 style="margin-top:0">${id?'Editar loja':'Nova loja'}</h3>
   <label>Nome da loja *</label><input id="fn" value="${esc(c.nome)}">
-  <div class="g2"><div><label>CNPJ</label><input id="fc" value="${esc(c.cnpj)}"></div><div><label>Contato</label><input id="fo" value="${esc(c.contato)}"></div>
+  <div class="g2"><div><label>CNPJ</label><div style="display:flex;gap:6px"><input id="fc" value="${esc(fmtCnpj(c.cnpj))}" placeholder="só números ou com letras" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();buscaCnpj()}"><button class="s" id="bBusca" type="button" style="width:auto;flex:none" onclick="buscaCnpj()">Buscar</button></div></div><div><label>Contato</label><input id="fo" value="${esc(c.contato)}"></div>
   <div><label>WhatsApp (com DDD)</label><input id="ff" value="${esc(c.fone)}"></div><div><label>E-mail</label><input id="fe" value="${esc(c.email)}"></div></div>
+  <p id="fi" class="mut" style="font-size:12.5px;margin:6px 0 0"></p>
   <label>Plano</label><select id="fp">${DATA.planos.filter(p=>p.ativo||p.id===c.plan_id).map(p=>`<option value="${p.id}" ${p.id===c.plan_id?'selected':''}>${esc(p.nome)} — ${brl(p.preco_centavos)}</option>`).join('')}</select>
   <label>App da loja (Gestão + PDV) — opcional</label>
   <div class="g2"><div><label>Apelido do endereço (slug)</label><input id="fs" placeholder="se7emix" value="${esc(c.slug)}"></div><div><label>URL do Supabase da loja</label><input id="fu" placeholder="https://xxxx.supabase.co" value="${esc(c.sb_url)}"></div></div>
@@ -279,6 +281,24 @@ function editar(id){
   <label>Observações</label><textarea id="fb" rows="2">${esc(c.obs)}</textarea>
   <div class="row" style="margin-top:12px"><button onclick="salvarCli('${id||''}')">Salvar</button><button class="s" onclick="fechar()">Cancelar</button></div>`);
 }
+/* CNPJ: guardado como texto de 14 caracteres (pode ter letras desde 07/2026) */
+function fmtCnpj(v){const c=String(v||'').toUpperCase().replace(/[^0-9A-Z]/g,'');return c.length===14?c.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/,'$1.$2.$3/$4-$5'):String(v||'')}
+async function buscaCnpj(){
+  const b=$('#bBusca'),fi=$('#fi');b.disabled=true;b.textContent='Buscando…';fi.style.color='';fi.textContent='';
+  try{
+    const j=await api('cnpj_buscar',{cnpj:$('#fc').value});
+    if(!j.ok){fi.style.color='#b42318';fi.textContent=j.erro;return}
+    $('#fc').value=fmtCnpj(j.cnpj);
+    const nome=j.fantasia||j.razao;
+    if(!$('#fn').value.trim()&&nome)$('#fn').value=nome;
+    if(!$('#ff').value.trim()&&j.fone)$('#ff').value=j.fone;
+    if(!$('#fe').value.trim()&&j.email)$('#fe').value=j.email;
+    const ativa=!j.situacao||/ativa/i.test(j.situacao);
+    fi.style.color=ativa?'':'#b42318';
+    fi.textContent=[j.razao,[j.cidade,j.uf].filter(Boolean).join('/'),j.situacao&&('Situação: '+j.situacao)].filter(Boolean).join(' · ')+'. Só campos vazios foram preenchidos (o telefone da Receita pode não ser WhatsApp).';
+  }catch(e){fi.style.color='#b42318';fi.textContent=e.message}
+  finally{b.disabled=false;b.textContent='Buscar'}
+}
 async function salvarCli(id){
   await tenta(async()=>{const j=await api('cliente_salvar',{id:id||undefined,nome:$('#fn').value,cnpj:$('#fc').value,contato:$('#fo').value,fone:$('#ff').value,email:$('#fe').value,slug:$('#fs').value,sb_url:$('#fu').value,sb_anon:$('#fk').value,plan_id:$('#fp').value||null,obs:$('#fb').value});
     await carregar();if(!id&&j.cliente)abrir(j.cliente.id);else fechar()});
@@ -286,7 +306,7 @@ async function salvarCli(id){
 function abrir(id){
   const c=DATA.clientes.find(x=>x.id===id);if(!c)return fechar();const e=c.estado;
   modal(`<div class="row"><h3 style="margin:0" class="grow">${esc(c.nome)}</h3><span class="tag t-${e.st}">${ROT[e.st]}</span></div>
-  <p class="mut">${esc(c.plano)} · ${brl(c.preco_centavos||0)}/mês · válida até <b>${dt(e.ate)}</b> · carência até ${dt(e.car)}${c.cnpj?` · CNPJ ${esc(c.cnpj)}`:''}</p>
+  <p class="mut">${esc(c.plano)} · ${brl(c.preco_centavos||0)}/mês · válida até <b>${dt(e.ate)}</b> · carência até ${dt(e.car)}${c.cnpj?` · CNPJ ${esc(fmtCnpj(c.cnpj))}`:''}</p>
   <label>Chave de licença (coloque em Empresa › Licença da loja)</label>
   <div class="row"><span class="key grow">${esc(c.chave)}</span><button class="s" onclick="copiar('${esc(c.chave)}')">Copiar</button><button class="s" onclick="novaChave('${id}')">Gerar outra</button></div>
   ${c.slug&&c.sb_url?`<div class="row" style="margin-top:8px"><span class="mut grow">App da loja: <b>${esc(c.slug)}</b></span><button class="g" onclick="ativacao('${id}')">Gerar acesso do app</button></div>`:'<p class="mut" style="font-size:12.5px">Para criar o acesso do app, preencha o slug e o Supabase em Editar.</p>'}
