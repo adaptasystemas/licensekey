@@ -35,7 +35,7 @@ function criarJanela() {
   /* links de fora do painel (WhatsApp, etc.) abrem no navegador do Windows */
   const fora = u => { try { return new URL(u).origin !== ORIGEM; } catch (e) { return true; } };
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:|^mailto:/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, u) => { if (u.startsWith('file:')) return; if (fora(u)) { e.preventDefault(); if (/^https?:/i.test(u)) shell.openExternal(u); } });
+  win.webContents.on('will-navigate', (e, u0) => { const u = (e && e.url) || u0 || ''; if (u.startsWith('file:')) return; if (fora(u)) { e.preventDefault(); if (/^https?:/i.test(u)) shell.openExternal(u); } });
 
   /* sem internet: tela amigável com botão para tentar de novo */
   win.webContents.on('did-fail-load', (e, code, desc, u, principal) => {
