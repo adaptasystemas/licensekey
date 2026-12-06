@@ -141,7 +141,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
 <select id="selIdle" onchange="setPref('idle',this.value)" aria-label="Tempo de sessão"><option value="0">Sessão: sem limite</option><option value="5">Sessão: 5 min</option><option value="10">Sessão: 10 min</option><option value="15">Sessão: 15 min</option><option value="30">Sessão: 30 min</option><option value="60">Sessão: 60 min</option><option value="120">Sessão: 2 h</option></select>
 <select id="selLay" onchange="setPref('lay',this.value)" aria-label="Layout"><option value="lista">Layout: Lista</option><option value="cartoes">Layout: Cartões</option><option value="compacto">Layout: Compacto</option></select>
 <button class="s" id="bInst" style="display:none" onclick="instalar()">Instalar app</button><span id="who" class="mut" style="color:inherit;opacity:.8"></span><button class="s" id="bSair" style="display:none" onclick="sair()">Sair</button></header>
-<main id="app"></main><footer>Painel de licenças v1.5.1 · AdaptaSys</footer>
+<main id="app"></main><footer>Painel de licenças v1.5.2 · AdaptaSys</footer>
 <div class="ov" id="ov"><div class="box" id="box"></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
@@ -349,8 +349,7 @@ async function tecnico(id,horas){
 async function novaChave(id){if(!confirm('Gerar outra chave? A loja precisará digitar a nova chave.'))return;
   await tenta(async()=>{const j=await api('chave_nova',{id});await carregar();abrir(id)},'Nova chave gerada')}
 async function acao(id,a){await tenta(async()=>{await api('cliente_acao',{id,acao:a});await carregar();abrir(id)},'Feito')}
-async function cortesia(id){const d=prompt('Quantos dias de cortesia (1 a 365)?','30');if(!d)return;
-  await tenta(async()=>{await api('cliente_estender',{id,dias:Number(d)});await carregar();abrir(id)},'Prazo estendido')}
+function cortesia(id){pergunta('Dar cortesia','Quantos dias grátis a loja ganha? (1 a 365)','30',d=>tenta(async()=>{await api('cliente_estender',{id,dias:Number(d)});await carregar();abrir(id)},'Prazo estendido'),`abrir('${id}')`)}
 async function excluir(id){if(!confirm('Excluir esta loja e o histórico? A loja perderá a licença.'))return;
   await tenta(async()=>{await api('cliente_excluir',{id});fechar();await carregar()},'Excluída')}
 async function cobrar(id){await tenta(async()=>{const j=await api('fatura_criar',{id});await carregar();mostraFatura(id,j.fatura)})}
@@ -370,16 +369,52 @@ async function sync(id,fid){await tenta(async()=>{const j=await api('fatura_sync
 async function baixar(id,fid){if(!confirm('Marcar como recebida por fora (dinheiro/transferência) e renovar a licença por 1 mês?'))return;
   await tenta(async()=>{const j=await api('fatura_baixar',{id:fid});await carregar();abrir(id)},'Baixa registrada')}
 async function cancelaF(id,fid){await tenta(async()=>{await api('fatura_cancelar',{id:fid});abrir(id)},'Cancelada')}
-function planos(){
-  modal(`<h3 style="margin-top:0">Planos</h3>`+DATA.planos.map(p=>`<div class="card"><div class="g2">
-   <div><label>Nome</label><input id="pn${p.id}" value="${esc(p.nome)}"></div><div><label>Preço mensal (R$)</label><input id="pv${p.id}" value="${(p.preco_centavos/100).toFixed(2)}"></div>
-   <div><label>Dias de teste</label><input id="pt${p.id}" type="number" value="${p.dias_teste}"></div><div><label>Dias de carência</label><input id="pc${p.id}" type="number" value="${p.dias_carencia}"></div>
-   <div><label>Dias sem internet permitidos</label><input id="po${p.id}" type="number" value="${p.off_dias}"></div></div>
-   <div class="row" style="margin-top:8px"><button onclick="salvaPlano('${p.id}')">Salvar plano</button></div></div>`).join('')
-   +`<div class="row"><button class="s" onclick="novoPlano()">+ Novo plano</button><button class="s" onclick="fechar()">Fechar</button></div><p class="mut">Mudar o preço vale para as próximas cobranças; as já geradas mantêm o valor.</p>`);
+/* ---------- Planos ---------- */
+const SUGESTOES=[['Essencial','49,99'],['Profissional','89,99'],['Premium','149,99']];
+const nUsos=id=>DATA.clientes.filter(c=>c.plan_id===id).length;
+const reais=c=>(c/100).toFixed(2).replace('.',',');
+function parsePreco(v){let t=String(v||'').replace(/[^\d,.]/g,'');if(!t)return NaN;if(t.includes(','))t=t.replace(/\./g,'').replace(',','.');else if((t.match(/\./g)||[]).length>1)t=t.replace(/\./g,'');return parseFloat(t)}
+function planoCard(p,id){
+  const novo=id==='N',u=novo?0:nUsos(id);
+  return `<div class="card" style="${novo?'border:2px solid var(--pri)':''}">
+   ${novo?'<b>Novo plano</b>':''}
+   <div class="g2"><div><label>Nome do plano</label><input id="pn${id}" value="${esc(p.nome||'')}" placeholder="Ex.: Profissional" autocomplete="off"></div>
+   <div><label>Preço por mês (R$)</label><input id="pv${id}" inputmode="decimal" value="${novo?'':reais(p.preco_centavos)}" placeholder="Ex.: 89,99" autocomplete="off"></div></div>
+   <p class="mut" style="margin:6px 0 0">${novo?'Depois de criar, escolha este plano em <b>Editar</b> de cada loja.':u?`<b>${u} loja${u>1?'s':''}</b> usa${u>1?'m':''} este plano. Mudar o preço vale a partir da próxima cobrança ${u>1?'delas':'dela'}.`:'Nenhuma loja usa este plano ainda.'}</p>
+   <details style="margin-top:8px"${novo?'':''}><summary class="mut" style="cursor:pointer">Prazos: teste ${p.dias_teste} d · carência ${p.dias_carencia} d · sem internet ${p.off_dias} d — <u>mudar</u></summary>
+    <div class="g2" style="margin-top:8px">
+     <div><label>Dias de teste grátis</label><input id="pt${id}" type="number" min="0" max="90" value="${p.dias_teste}"><p class="mut" style="margin:2px 0 8px;font-size:12px">Loja nova usa de graça por estes dias.</p></div>
+     <div><label>Dias de carência</label><input id="pc${id}" type="number" min="0" max="30" value="${p.dias_carencia}"><p class="mut" style="margin:2px 0 8px;font-size:12px">Depois de vencer, continua vendendo por estes dias.</p></div>
+     <div><label>Dias sem internet</label><input id="po${id}" type="number" min="1" max="60" value="${p.off_dias}"><p class="mut" style="margin:2px 0 8px;font-size:12px">Quantos dias o app funciona sem conseguir conferir a licença.</p></div></div></details>
+   <div class="row" style="margin-top:10px"><button onclick="salvaPlano('${id}')">${novo?'Criar plano':'Salvar plano'}</button>${novo?'<button class="s" onclick="planos()">Cancelar</button>':''}</div></div>`;
 }
-async function salvaPlano(id){await tenta(async()=>{await api('plano_salvar',{id,nome:$('#pn'+id).value,preco_centavos:Math.round(parseFloat(String($('#pv'+id).value).replace(',','.'))*100),dias_teste:$('#pt'+id).value,dias_carencia:$('#pc'+id).value,off_dias:$('#po'+id).value});await carregar();planos()},'Plano salvo')}
-async function novoPlano(){const n=prompt('Nome do novo plano:');if(!n)return;await tenta(async()=>{await api('plano_salvar',{nome:n,preco_centavos:9900,dias_teste:14,dias_carencia:5,off_dias:10});await carregar();planos()})}
+function planos(novo){
+  const tem=n=>DATA.planos.some(p=>p.nome.trim().toLowerCase()===n.toLowerCase());
+  const sug=SUGESTOES.filter(([n])=>!tem(n));
+  modal(`<div class="row"><h3 class="grow" style="margin:0">Planos</h3>${novo?'':'<button onclick="planos(true)">+ Novo plano</button>'}</div>
+   <p class="mut">Cada loja usa um plano. O plano define o preço por mês e os prazos de teste e carência.</p>`
+   +(novo?planoCard({dias_teste:14,dias_carencia:5,off_dias:10},'N')
+      +(sug.length?`<p class="mut" style="margin:-4px 0 12px">Sugestões: ${sug.map(([n,v])=>`<button class="s" style="padding:4px 11px;margin:2px" onclick="$('#pnN').value='${n}';$('#pvN').value='${v}'">${n} · R$ ${v}</button>`).join('')}</p>`:''):'')
+   +DATA.planos.map(p=>planoCard(p,p.id)).join('')
+   +`<div class="row"><button class="s" onclick="fechar()">Fechar</button></div>`);
+  if(novo)setTimeout(()=>{const i=$('#pnN');if(i)i.focus()},50);
+}
+async function salvaPlano(id){
+  const nome=$('#pn'+id).value.trim(),preco=parsePreco($('#pv'+id).value);
+  if(!nome)return toast('Dê um nome ao plano');
+  if(!(preco>0))return toast('Informe o preço, por exemplo 89,99');
+  const n=k=>Number($('#p'+k+id).value);
+  await tenta(async()=>{await api('plano_salvar',{id:id==='N'?undefined:id,nome,preco_centavos:Math.round(preco*100),dias_teste:n('t'),dias_carencia:n('c'),off_dias:n('o')});await carregar();planos()},id==='N'?'Plano criado':'Plano salvo');
+}
+/* o app do Windows não mostra a caixa prompt(): esta janelinha funciona em qualquer lugar */
+let PERG=null;
+function pergunta(titulo,dica,valor,ok,volta){
+  PERG=ok;
+  modal(`<h3 style="margin-top:0">${esc(titulo)}</h3><p class="mut">${esc(dica)}</p><input id="pq" type="number" inputmode="numeric" value="${esc(valor)}" onkeydown="if(event.key==='Enter')pergOk()">
+   <div class="row" style="margin-top:12px"><button onclick="pergOk()">OK</button><button class="s" onclick="${volta?volta:'fechar()'}">Cancelar</button></div>`);
+  setTimeout(()=>{const i=$('#pq');if(i){i.focus();i.select()}},50);
+}
+function pergOk(){const v=$('#pq').value.trim();if(!v||!PERG)return;PERG(v)}
 async function infoServidor(){
   modal('<p class="mut">Carregando…</p>');
   try{const j=await api('admin_init');
