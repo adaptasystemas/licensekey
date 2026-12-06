@@ -2,6 +2,11 @@
 const LIC_URL='';      /* endereço da função de licenças, ex.: https://SEU-PROJETO-CENTRAL.supabase.co/functions/v1/licenca — vazio = licenciamento desligado */
 const LIC_PUB='';      /* chave pública do servidor (JSON). Vazia = aprende da função na primeira conexão */
 const LIC_OBRIG=false; /* true na versão vendida: sem chave válida = somente consulta */
+/* Recursos por plano (desde 06/12/2026): LIC.tem('fiscal') diz se o plano da loja libera o recurso.
+   Chaves: gestao, pdv, parcelas, catalogo, fiscal, app_online. Sem restrição no plano (ou token antigo) = tudo liberado.
+   Uso:  if(!LIC.exige('fiscal','Emitir nota','Premium')||!LIC.guard('emitir nota'))return;
+   exige() cuida só do plano (mostra "Disponível no plano Premium"); guard() continua cuidando de vencida/bloqueada.
+   LIC.plano() = nome do plano atual. Sem internet vale o último token válido, como o resto da licença. */
 const LIC=(()=>{
   const KC='lic_key',KT='lic_tok',KP='lic_pub',KM='lic_maxt',KF='lic_first',KI='lic_meta',KA='lic_ate',enc=new TextEncoder();
   const g=k=>{try{return localStorage.getItem(k)}catch(e){return null}},s=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
@@ -12,7 +17,8 @@ const LIC=(()=>{
   const norm=k=>String(k||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   const esc=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const reais=c=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-  let NOTA='',H={sb:null,app:'app',ver:'',admin:()=>false,onChange:null},S={st:'off'},chave='',tok=null,META={},timer=null,poll=null,busy=null,DBG='',FAIL=false;
+  let NOTA='',H={sb:null,app:'app',ver:'',admin:()=>false,onChange:null},S={st:'off'},chave='',tok=null,META={},timer=null,poll=null,busy=null,DBG='',FAIL=false,PAY=null;
+  const REC={gestao:'Sistema de gestão',pdv:'PDV (frente de caixa)',parcelas:'Recebimento de parcelas',catalogo:'Catálogo online de produtos',fiscal:'Emissão fiscal (nota fiscal)',app_online:'App online (Gestão + PDV)'};
   try{META=JSON.parse(g(KI)||'{}')}catch(e){}
   async function kid(k){const h=await crypto.subtle.digest('SHA-256',enc.encode(norm(k)));return Array.from(new Uint8Array(h)).map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,16)}
   async function post(b,ms){
@@ -63,6 +69,16 @@ const LIC=(()=>{
     if(x.st==='sem_chave'&&LIC_OBRIG)return{k:'bad',t:'Informe a chave de licença para usar o sistema.',pay:0};
     if(x.st==='chave_invalida')return{k:LIC_OBRIG?'bad':'warn',t:'A chave de licença não foi reconhecida. Confira com o suporte.',pay:0};
     return null;
+  }
+  /* recursos do plano: só o token assinado decide; sem "rec" no token = sem restrição (tudo liberado) */
+  const recs=()=>PAY&&Array.isArray(PAY.rec)?PAY.rec.slice():null;
+  const tem=r=>{const l=recs();return !l||l.includes(String(r||''))};
+  const plano=()=>(PAY&&PAY.plano)||META.plano||'';
+  function exige(r,op,sugerido){
+    if(tem(r))return true;
+    const n=REC[r]||r,pl=plano();
+    open((op?op+': ':'')+n+' não faz parte do '+(pl?'plano '+pl:'seu plano')+'.'+(sugerido?' Disponível no plano '+sugerido+'.':'')+' Fale com o suporte para mudar de plano.');
+    return false;
   }
   const pode=()=>!(S.st==='consulta'||S.st==='bloqueada'||((S.st==='sem_chave'||S.st==='chave_invalida')&&LIC_OBRIG));
   function paga(p){ /* validade aumentou desde a última vez que vimos (e não é só o teste): a mensalidade foi paga */
@@ -117,14 +133,14 @@ const LIC=(()=>{
       try{
         if(!LIC_URL||!H.sb){S={st:'off'};emit();return S}
         let p=await load();
-        if(!chave){S=calc(null,false);emit();return S}
+        if(!chave){PAY=null;S=calc(null,false);emit();return S}
         if(force||!p||Date.now()-p.iat*1000>6*36e5){
           let r=0;try{r=await check()}catch(e){r=0;DBG='Sem conexão com o servidor de licenças ('+String(e&&e.message||e).slice(0,100)+').'}
           FAIL=r!==1;
-          if(r===-1){S={st:'chave_invalida'};emit();return S}
+          if(r===-1){PAY=null;S={st:'chave_invalida'};emit();return S}
           if(r===1)p=await verify(tok,chave);
         }
-        S=calc(p,true);if(p)paga(p);emit();return S;
+        PAY=p||null;S=calc(p,true);if(p)paga(p);emit();return S;
       }finally{busy=null}
     })();
   }
@@ -170,12 +186,13 @@ const LIC=(()=>{
   function view(msgOk){
     const bx=document.getElementById('licbox');if(!bx)return;
     const x=S,m=msg(),adm=!!H.admin(),pagar=!!(META.preco>0)&&x.st!=='isenta'&&x.st!=='bloqueada'&&x.st!=='sem_chave'&&x.st!=='chave_invalida';
-    bx.innerHTML='<h2>Licença</h2><div class="m">'+esc(META.loja||'')+(META.plano?' · plano '+esc(META.plano):'')+'</div>'+
+    bx.innerHTML='<h2>Licença</h2><div class="m">'+esc(META.loja||'')+(plano()?' · plano '+esc(plano()):'')+'</div>'+
     (NOTA?'<p style="background:#fff4d6;color:#5c3d00;padding:10px;border-radius:10px;font-weight:700">'+esc(NOTA)+'</p>':'')+(msgOk?'<p style="background:#d1fadf;color:#05603a;padding:10px;border-radius:10px;font-weight:700">'+esc(msgOk)+'</p>':'')+
     '<div style="margin:10px 0"><span class="tg" style="background:'+(COR[x.st]||'#eaecf0;color:#344054')+'">'+esc(NOME[x.st]||x.st)+'</span></div>'+
     (x.ate?'<div class="r"><span>Válida até</span><b>'+br(x.ate)+'</b></div>':'')+
     (x.car&&x.st!=='isenta'?'<div class="r"><span>Carência até</span><b>'+br(x.car)+'</b></div>':'')+
     (META.preco>0&&x.st!=='isenta'?'<div class="r"><span>Mensalidade</span><b>'+reais(META.preco)+'</b></div>':'')+
+    (recs()?'<div class="r"><span>Recursos do plano</span><b style="text-align:right">'+(recs().map(k=>esc(REC[k]||k)).join('<br>')||'Nenhum recurso opcional')+'</b></div>':'')+
     (x.iat?'<div class="r"><span>Última conferência</span><b>'+new Date(x.iat*1000).toLocaleString('pt-BR')+'</b></div>':'')+(led()?'<div class="r"><span>Central de licenças</span><b><i style="display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:'+({v:'#2ecc71',a:'#f5a623',r:'#e5484d',c:'#98a2b3'})[led().c]+'"></i>'+({v:'Conectada',a:'Atenção',r:'Sem conferir',c:'Sem chave'})[led().c]+'</b></div>':'')+
     (m?'<p style="margin:10px 0 0">'+esc(m.t)+'</p>':'')+(DBG&&adm&&(x.st==='sem_verif'||x.st==='consulta'||x.st==='chave_invalida')?'<p class="m" style="margin:6px 0 0">Detalhe técnico: '+esc(DBG)+'</p>':'')+
     '<div id="licpix"></div>'+
@@ -216,8 +233,8 @@ const LIC=(()=>{
       window.addEventListener('online',()=>refresh(false));
       document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(false)})}
   }
-  return{init,refresh,open,close,pode,state:()=>S,msg,
+  return{init,refresh,open,close,pode,state:()=>S,msg,tem,exige,plano,recursos:recs,nomeRecurso:r=>REC[r]||String(r||''),
     guard(op){if(pode())return true;open('Modo somente consulta: '+(op||'esta ação')+' volta a funcionar quando a licença estiver em dia.');return false},
-    led,_t:{calc,verify,ymd,dd,setKey:k=>{chave=k},setTok:t=>{tok=t}}};
+    led,_t:{calc,verify,ymd,dd,setKey:k=>{chave=k},setTok:t=>{tok=t},setPay:p=>{PAY=p}}};
 })();
 /*LIC-END*/

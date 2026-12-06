@@ -5,7 +5,7 @@ Controla a licença mensal de lojas que usam o sistema: chave por loja, período
 ## Pastas
 - `servidor/` — vai no projeto Supabase **central do fornecedor**: `supabase-licencas.sql` (tabelas) e a função `licenca` (Verify JWT desligado).
 - `painel/` — página do fornecedor: lojas, vencimentos, cobrança, bloqueio, cortesia, planos.
-- `cliente/lic-client.js` — bloco que fica dentro de cada app (Sistema, PDV, Catálogo), entre `/*LIC-BEGIN` e `/*LIC-END*/`. Ligue definindo `LIC_URL` (e `LIC_PUB`); `LIC_OBRIG=true` na versão vendida.
+- `cliente/lic-client.js` — bloco que fica dentro de cada app (Sistema, PDV, Catálogo), entre `/*LIC-BEGIN` e `/*LIC-END*/`. Ligue definindo `LIC_URL` (e `LIC_PUB`); `LIC_OBRIG=true` na versão vendida. `LIC.tem('fiscal')` diz se o plano da loja libera um recurso.
 - `loja/supabase-v51.sql` — roda no banco de **cada loja** (guarda chave e resposta assinada).
 
 ## Instalação
@@ -21,6 +21,19 @@ Controla a licença mensal de lojas que usam o sistema: chave por loja, período
 ## Regras padrão (editáveis em Planos)
 Teste 14 dias, carência 5 dias, depois somente consulta (não registra venda nem emite nota; recebimento de parcelas continua). Funciona até 10 dias sem internet. Fatura Pix gerada 7 dias antes do vencimento.
 
+## Recursos por plano (desde a 1.6.0)
+Em **Planos**, cada plano tem "Recursos liberados": Sistema de gestão (`gestao`), PDV (`pdv`), Recebimento de parcelas (`parcelas`), Catálogo online (`catalogo`), Emissão fiscal (`fiscal`) e App online (`app_online`). O padrão é **"Sem restrição (todos liberados)"**: enquanto estiver assim, nada é bloqueado (igual a antes). A lista do plano vai dentro da resposta assinada que o sistema da loja recebe (campo `rec`; sem `rec` = sem restrição).
+
+No sistema (bloco `cliente/lic-client.js`):
+```js
+LIC.tem('fiscal')        // true se o plano libera (ou se o plano não restringe / token antigo)
+LIC.plano()              // nome do plano atual, ex.: "Essencial"
+if (!LIC.exige('fiscal', 'Emitir nota', 'Premium') || !LIC.guard('emitir nota')) return;
+// exige(): fora do plano abre a janela da licença com "… não faz parte do plano Essencial. Disponível no plano Premium."
+// guard(): continua cuidando de vencida/bloqueada (somente consulta). Use os dois.
+```
+Sem internet vale o último token válido guardado, como o resto da licença. Sistemas com o bloco antigo continuam funcionando e não bloqueiam nada.
+
 ## Segurança
 A resposta do servidor é assinada (ECDSA P-256); a chave privada fica só no servidor. Token de outra loja ou alterado é rejeitado.
 
@@ -31,6 +44,8 @@ A resposta do servidor é assinada (ECDSA P-256); a chave privada fica só no se
 4. Se não renovar: no painel, abra a loja > **Ver Pix** > **Conferir pagamento** (busca no MP na hora). Se aí renovar, o webhook não está chegando: confira a URL `…/licenca?hook=1` no Mercado Pago e o Verify JWT desligado.
 
 ## Mudanças
+- **06/12/2026 — painel 1.6.1:** a janela Atualizações passa a guardar por 3 horas o resultado da consulta ao GitHub (só 60 consultas por hora por internet são permitidas, e a rede da loja é compartilhada). Se o GitHub limitar, mostra um aviso calmo e só tenta de novo depois de 1 hora. O app do Windows se atualiza sozinho de qualquer forma. Só painel.
+- **06/12/2026 — função licenca + painel 1.6.0 + lic-client.js: recursos liberados por plano.** Em **Planos**, cada plano (e o plano novo) ganhou a seção **Recursos liberados** com caixinhas (Sistema de gestão, PDV, Recebimento de parcelas, Catálogo online, Emissão fiscal, App online) e a opção **"Sem restrição (todos liberados)"**, que é o padrão. As sugestões já marcam: Essencial = Catálogo; Profissional = Gestão, PDV, Parcelas e Catálogo; Premium = todos (inclui Fiscal e App online). O cartão do plano, o cadastro da loja e a tela da loja mostram o resumo; a planilha do Exportar ganhou a coluna "Recursos liberados". A resposta assinada que o sistema da loja recebe passa a levar o nome do plano e, só quando o plano restringe, a lista de recursos (`rec`); sistemas com o bloco antigo continuam aceitando a resposta. No bloco `cliente/lic-client.js`: `LIC.tem('fiscal')`, `LIC.exige(...)` e `LIC.plano()` (veja "Recursos por plano" acima); copie o bloco novo para o Sistema/PDV/Catálogo **quando for usar** o bloqueio. **Nada muda para quem já usa:** todos os planos atuais ficam em "Sem restrição" (coluna vazia/NULL) e nada é bloqueado até você desmarcar essa opção num plano. **Ordem para publicar:** (1) rodar no SQL Editor do Supabase central `alter table lic_plans add column if not exists recursos text[];` (2) publicar a função `licenca` (3) mesclar o PR do painel. Se a coluna ainda não existir, o plano é salvo e o painel avisa (o plano continua sem restrição).
 - **06/12/2026 — painel 1.5.9:** quando a janela Atualizações não consegue consultar o GitHub, agora mostra o **detalhe do motivo** (para diagnosticar). Só painel.
 - **06/12/2026 — app do Windows 1.0.5 + painel 1.5.8:** o motor do app (Electron) foi de 33.2.1 (sem suporte) para **45.6.1** (suportado até abr/2027); `main.js` ficou compatível com a assinatura nova do evento de navegação. A janela Atualizações do painel passa a mostrar a versão do Electron. Para publicar: aba **Actions → Instalador AdaptaSys Painel (Windows) → Run workflow**; os computadores com o app 1.0.4 baixam a 1.0.5 sozinhos e pedem para reiniciar.
 - **06/12/2026 — painel 1.5.7:** o rodapé mostra a versão do painel e a do app do Windows, com o botão **Atualizações**: verifica se há painel novo (botão "Atualizar agora") e se há versão nova do app no GitHub Releases (aviso e link do instalador; o app já baixa sozinho). Verifica ao abrir e a cada 30 min; quando há novidade o rodapé avisa em laranja. Só painel.
