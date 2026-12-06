@@ -546,8 +546,8 @@ async function instalar(){
   modal('<h3 style="margin-top:0">Instalar o AdaptaSys</h3><p>No iPhone/iPad (Safari): toque em <b>Compartilhar</b> e depois em <b>Adicionar à Tela de Início</b>.</p><p class="mut">No Android (Chrome): menu ⋮ e <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</p><div class="row"><button onclick="fechar()">Entendi</button></div>');
 }
 /* ---- atualizações: versão do painel e do app Windows ---- */
-const PV='1.5.7';
-const APPV=(navigator.userAgent.match(/adaptasys-painel\/(\d+\.\d+\.\d+)/i)||[])[1]||'';
+const PV='1.5.8';
+const APPV=(navigator.userAgent.match(/adaptasys[\s-]*painel\/(\d+\.\d+\.\d+)/i)||[])[1]||'',ELV=(navigator.userAgent.match(/Electron\/(\d+\.\d+\.\d+)/)||[])[1]||'';
 let UPD=null;
 function vcmp(a,b){const x=String(a).split('.').map(Number),y=String(b).split('.').map(Number);for(let i=0;i<3;i++){const d=(x[i]||0)-(y[i]||0);if(d)return d>0?1:-1}return 0}
 function rodape(){const n=UPD&&(UPD.painel.novo||UPD.app.novo);$('#rod').innerHTML=`Painel de licenças v${PV}${APPV?' · App Windows '+APPV:''} · AdaptaSys · <a href="#" onclick="atualizacoes();return false" style="color:inherit;font-weight:700">${n?'<i class="led a" style="margin:0 4px 0 0"></i>Nova versão disponível':'Atualizações'}</a>`}
@@ -563,7 +563,7 @@ async function atualizacoes(){
     const p=r.painel,a=r.app;
     $('#upd').innerHTML=
       linhaAtual('Painel',PV,p.erro?null:!p.novo,p.erro?'Não deu para verificar agora (sem internet?).':p.novo?`Nova versão ${p.novo} disponível.`:'Você está na versão mais recente.',p.novo?'<button onclick="aplicarPainel()">Atualizar agora</button>':'')+
-      (APPV?linhaAtual('App do Windows',APPV,a.erro?null:!a.novo,a.erro?'Não deu para verificar agora (sem internet?).':a.novo?`Nova versão ${a.novo} publicada.`:'Você está na versão mais recente.',a.novo?`<div class="mut">O app baixa sozinho e avisa pedindo para reiniciar. Se preferir, baixe o instalador:</div>${a.url?`<a href="${esc(a.url)}" target="_blank" rel="noopener"><button class="s" style="margin-top:6px">Baixar instalador ${esc(a.novo)}</button></a>`:''}`:''):
+      (APPV?linhaAtual('App do Windows',APPV+(ELV?' · motor Electron '+ELV:''),a.erro?null:!a.novo,a.erro?'Não deu para verificar agora (sem internet?).':a.novo?`Nova versão ${a.novo} publicada.`:'Você está na versão mais recente.',a.novo?`<div class="mut">O app baixa sozinho e avisa pedindo para reiniciar. Se preferir, baixe o instalador:</div>${a.url?`<a href="${esc(a.url)}" target="_blank" rel="noopener"><button class="s" style="margin-top:6px">Baixar instalador ${esc(a.novo)}</button></a>`:''}`:''):
         linhaAtual('App do Windows','',null,'Você está usando pelo navegador, então não há app do Windows para atualizar aqui.'))};
   modal(`<h3 style="margin-top:0">Atualizações</h3><div id="upd"><p class="mut">Verificando…</p></div><div class="row" style="margin-top:10px"><button class="s" onclick="atualizacoes()">Verificar de novo</button><button class="s" onclick="fechar()">Fechar</button></div>`);
   pinta(await verificaAtual())}
