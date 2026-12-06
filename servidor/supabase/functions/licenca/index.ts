@@ -6,6 +6,7 @@
 // SUPABASE_URL, SUPABASE_ANON_KEY e SUPABASE_SERVICE_ROLE_KEY já existem no Supabase.
 // Publique com Verify JWT DESLIGADO (as lojas e o Mercado Pago chamam sem login). As ações do painel conferem o login sozinhas.
 // A resposta de "check" vem ASSINADA (ECDSA P-256): o app confere com a chave pública e não aceita resposta forjada.
+// Desde a 1.6.0 o token também leva o nome do plano ("plano") e, se o plano restringe, os recursos liberados ("rec").
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
 let FN = "licenca"; // endereço real desta função (o Supabase às vezes cria com outro nome, ex.: dynamic-processor); lido da URL de cada chamada
@@ -127,8 +128,23 @@ async function assinar(payload: Record<string, unknown>) {
   return p1 + "." + b64u(sig);
 }
 
+// ---------- recursos liberados por plano ----------
+// Catálogo FIXO: as chaves nunca mudam (o app da loja testa LIC.tem('fiscal')). O painel tem a mesma lista.
+// No plano, recursos = NULL quer dizer "sem restrição" (tudo liberado, como sempre foi); lista vazia = nenhum recurso opcional.
+const RECURSOS: Record<string, string> = {
+  gestao: "Sistema de gestão", pdv: "PDV (frente de caixa)", parcelas: "Recebimento de parcelas",
+  catalogo: "Catálogo online de produtos", fiscal: "Emissão fiscal (nota fiscal)", app_online: "App online (Gestão + PDV)",
+};
+// null = sem restrição; lista = só as chaves conhecidas, sem repetir, na ordem do catálogo; undefined = formato inválido
+function recursosLimpos(v: unknown): string[] | null | undefined {
+  if (v === null) return null;
+  if (!Array.isArray(v)) return undefined;
+  const pedidos = new Set(v.map((x) => String(x ?? "").trim().toLowerCase()));
+  return Object.keys(RECURSOS).filter((k) => pedidos.has(k));
+}
+
 // ---------- estado da licença ----------
-type Plano = { id: string; nome: string; preco_centavos: number; dias_teste: number; dias_carencia: number; off_dias: number; descricao?: string | null } | null;
+type Plano = { id: string; nome: string; preco_centavos: number; dias_teste: number; dias_carencia: number; off_dias: number; descricao?: string | null; recursos?: string[] | null } | null;
 type Cli = Record<string, any>;
 function estado(c: Cli, pl: Plano, hoje = todayBrt()) {
   const car = pl?.dias_carencia ?? 5, off = pl?.off_dias ?? 10;
@@ -149,9 +165,13 @@ async function planoDe(c: Cli): Promise<Plano> {
 }
 async function emitirToken(c: Cli, pl: Plano) {
   const e = estado(c, pl);
+  // campos novos (1.6.0) só são acrescentados: quem não os conhece continua verificando e lendo o token como antes.
+  // "rec" só vai quando o plano restringe; sem "rec" = sem restrição (todos os recursos liberados).
+  const rec = Array.isArray(pl?.recursos) ? recursosLimpos(pl!.recursos) : null;
   return await assinar({
     v: 1, kid: (await sha(normChave(c.chave))).slice(0, 16), st: e.st, ate: e.ate, car: e.car, off: e.off,
     loja: c.nome, preco: pl?.preco_centavos ?? 0, iat: Math.floor(Date.now() / 1000),
+    ...(pl?.nome ? { plano: pl.nome } : {}), ...(rec ? { rec } : {}),
   });
 }
 
@@ -380,12 +400,27 @@ Deno.serve(async (req) => {
       const row = { nome: String(b.nome || "").trim().slice(0, 60), preco_centavos: Math.max(0, Math.round(Number(b.preco_centavos) || 0)), dias_teste: Math.min(90, Math.max(0, Math.round(Number(b.dias_teste) || 0))), dias_carencia: Math.min(30, Math.max(0, Math.round(Number(b.dias_carencia) || 0))), off_dias: Math.min(60, Math.max(1, Math.round(Number(b.off_dias) || 10))) };
       if (!row.nome) return json({ ok: false, erro: "Dê um nome ao plano." }, 422);
       const grava = (r: Record<string, unknown>) => b.id ? db.from("lic_plans").update(r).eq("id", b.id) : db.from("lic_plans").insert(r);
-      if (!("descricao" in b)) { const { error } = await grava(row); return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true }); }
-      const desc = String(b.descricao || "").replace(/\r/g, "").split("\n").map((l) => l.trim().slice(0, 100)).filter(Boolean).slice(0, 12).join("\n") || null;
-      let { error } = await grava({ ...row, descricao: desc });
-      // coluna ainda não criada no banco (falta rodar o SQL): salva o plano sem o texto e avisa
-      if (error && /descricao/i.test(error.message)) { ({ error } = await grava(row)); return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true, aviso: "Plano salvo, mas o texto 'o que oferece' não foi gravado: rode no Supabase a linha nova do supabase-licencas.sql (alter table lic_plans add column descricao)." }); }
-      return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true });
+      // "descricao" e "recursos" só mudam se vierem no corpo (painel antigo não apaga o que o novo gravou)
+      const extra: Record<string, unknown> = {};
+      if ("descricao" in b) extra.descricao = String(b.descricao || "").replace(/\r/g, "").split("\n").map((l) => l.trim().slice(0, 100)).filter(Boolean).slice(0, 12).join("\n") || null;
+      if ("recursos" in b) {
+        const rec = recursosLimpos(b.recursos);
+        if (rec === undefined) return json({ ok: false, erro: "Lista de recursos inválida." }, 422);
+        extra.recursos = rec;
+      }
+      let { error } = await grava({ ...row, ...extra });
+      // coluna ainda não criada no banco (falta rodar o SQL): salva o plano sem ela e avisa
+      const avisos: string[] = [];
+      for (let i = 0; error && i < 2; i++) {
+        const col = ["descricao", "recursos"].find((k) => k in extra && new RegExp(k, "i").test(error!.message));
+        if (!col) break;
+        if (col === "descricao") avisos.push("Plano salvo, mas o texto 'o que oferece' não foi gravado: rode no Supabase a linha nova do supabase-licencas.sql (alter table lic_plans add column descricao).");
+        else if (extra.recursos !== null) avisos.push("Plano salvo, mas os recursos liberados não foram gravados (o plano continua sem restrição): rode no Supabase a linha nova do supabase-licencas.sql (alter table lic_plans add column recursos).");
+        delete extra[col];
+        ({ error } = await grava({ ...row, ...extra }));
+      }
+      if (error) return json({ ok: false, erro: error.message }, 422);
+      return json(avisos.length ? { ok: true, aviso: avisos.join(" ") } : { ok: true });
     }
     if (a === "cliente_salvar") {
       const row: Record<string, unknown> = {

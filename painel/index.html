@@ -37,6 +37,11 @@ button:disabled{opacity:.5}
 .oferta{list-style:none;margin:8px 0 0;padding:0}.oferta li{position:relative;padding:3px 0 3px 22px;font-size:14px}.oferta li::before{content:"✓";position:absolute;left:2px;color:#12a150;font-weight:800}
 .oferta li.dest{margin:5px 0;padding:6px 10px 6px 32px;border-radius:9px;font-weight:800;background:rgba(245,166,35,.16);border:1px solid rgba(245,166,35,.6)}.oferta li.dest::before{content:"★";left:11px;color:#d98a00}
 .cli b{display:block}.mut{color:var(--mut);font-size:13px}.det{display:block}
+/* recursos liberados por plano (1.6.0) */
+.rgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;margin:2px 0 4px}@media(max-width:600px){.rgrid{grid-template-columns:1fr}}
+.rk{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:400;color:var(--tx);margin:3px 0;cursor:pointer}.rk input{width:17px;height:17px;margin:0;padding:0;flex:none;accent-color:var(--pri)}
+.rk.dis{opacity:.55;cursor:default}.rk.todos{font-weight:700;margin:8px 0 2px}
+.recs{margin-top:6px;font-size:13px;color:var(--mut)}.recs .pl{margin:2px 4px 2px 0}.pl.off{background:var(--soft);color:var(--mut)}
 .key{font-family:ui-monospace,Menlo,monospace;font-weight:700;letter-spacing:.5px}
 .ov{position:fixed;inset:0;background:#0008;display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:18px;z-index:9}
 .ov.on{display:flex}.box{background:var(--card);color:var(--tx);border-radius:16px;padding:16px;max-width:560px;width:100%}
@@ -329,6 +334,7 @@ function abrir(id){
   const c=DATA.clientes.find(x=>x.id===id);if(!c)return fechar();const e=c.estado;
   modal(`<div class="row"><h3 style="margin:0" class="grow">${esc(c.nome)}</h3><span class="tag t-${e.st}">${ROT[e.st]}</span></div>
   <p class="mut">${esc(c.plano)} · ${brl(c.preco_centavos||0)}/mês · válida até <b>${dt(e.ate)}</b> · carência até ${dt(e.car)}${c.cnpj?` · CNPJ ${esc(fmtCnpj(c.cnpj))}`:''}</p>
+  <div class="recs" style="margin:-6px 0 8px">Recursos liberados pelo plano: ${recResumo(planoDaLoja(c))}</div>
   <label>Chave de licença (coloque em Empresa › Licença da loja)</label>
   <div class="row"><span class="key grow">${esc(c.chave)}</span><button class="s" onclick="copiar('${esc(c.chave)}')">Copiar</button><button class="s" onclick="novaChave('${id}')">Gerar outra</button></div>
   ${c.slug&&c.sb_url?`<div class="row" style="margin-top:8px"><span class="mut grow">App da loja: <b>${esc(c.slug)}</b></span><button class="g" onclick="ativacao('${id}')">Gerar acesso do app</button></div>`:'<p class="mut" style="font-size:12.5px">Para criar o acesso do app, preencha o slug e o Supabase em Editar.</p>'}
@@ -392,11 +398,27 @@ async function baixar(id,fid){if(!confirm('Marcar como recebida por fora (dinhei
   await tenta(async()=>{const j=await api('fatura_baixar',{id:fid});await carregar();abrir(id)},'Baixa registrada')}
 async function cancelaF(id,fid){await tenta(async()=>{await api('fatura_cancelar',{id:fid});abrir(id)},'Cancelada')}
 /* ---------- Planos ---------- */
-const SUGESTOES=[['Essencial','49,99','Catálogo online de produtos\nAtualizações incluídas'],['Profissional','89,99','Sistema de gestão\nPDV (frente de caixa)\nRecebimento de parcelas\nCatálogo online\nAtualizações incluídas'],['Premium','149,99','Tudo do Profissional\n*Emissão fiscal (nota fiscal)\nApp online (Gestão + PDV)\nSuporte do técnico: fiscal e certificado']];
+/* catálogo FIXO de recursos (mesmas chaves da função "licenca" e do lic-client.js): [chave, nome, nome curto] */
+const RECURSOS=[['gestao','Sistema de gestão','Gestão'],['pdv','PDV (frente de caixa)','PDV'],['parcelas','Recebimento de parcelas','Parcelas'],['catalogo','Catálogo online de produtos','Catálogo'],['fiscal','Emissão fiscal (nota fiscal)','Fiscal'],['app_online','App online (Gestão + PDV)','App online']];
+const SUGESTOES=[['Essencial','49,99','Catálogo online de produtos\nAtualizações incluídas',['catalogo']],['Profissional','89,99','Sistema de gestão\nPDV (frente de caixa)\nRecebimento de parcelas\nCatálogo online\nAtualizações incluídas',['gestao','pdv','parcelas','catalogo']],['Premium','149,99','Tudo do Profissional\n*Emissão fiscal (nota fiscal)\nApp online (Gestão + PDV)\nSuporte do técnico: fiscal e certificado',RECURSOS.map(r=>r[0])]];
+/* recursos do plano: null/ausente = sem restrição (tudo liberado); lista = só esses */
+const recLista=p=>p&&Array.isArray(p.recursos)?p.recursos.filter(k=>RECURSOS.some(r=>r[0]===k)):null;
+function recResumo(p){const l=recLista(p);
+  if(!l)return '<span class="pl">Sem restrição (todos liberados)</span>';
+  if(!l.length)return '<span class="pl off">Nenhum recurso liberado</span>';
+  return RECURSOS.filter(r=>l.includes(r[0])).map(r=>`<span class="pl" title="${esc(r[1])}">${esc(r[2])}</span>`).join('')}
+function recEditor(p,id){const l=recLista(p),livre=!l;
+  return `<label class="rk todos"><input type="checkbox" id="prt${id}" ${livre?'checked':''} onchange="recTodos('${id}')"> Sem restrição (todos liberados)</label>
+   <p class="mut" style="margin:0 0 4px;font-size:12px">Com "Sem restrição" marcado o sistema da loja <b>não bloqueia nada</b> (como sempre foi). Desmarque para escolher o que este plano libera; o que ficar desmarcado aparece no sistema como "não faz parte do seu plano".</p>
+   <div class="rgrid" id="prg${id}">${RECURSOS.map(([k,n])=>`<label class="rk${livre?' dis':''}"><input type="checkbox" data-rec="${k}" ${livre||l.includes(k)?'checked':''} ${livre?'disabled':''}> ${esc(n)}</label>`).join('')}</div>`}
+function recTodos(id){const livre=$('#prt'+id).checked;document.querySelectorAll('#prg'+id+' input').forEach(i=>{i.disabled=livre;if(livre)i.checked=true;i.parentNode.classList.toggle('dis',livre)})}
+function recMarca(id,lista){const t=$('#prt'+id);if(!t)return;t.checked=!lista;recTodos(id);if(lista)document.querySelectorAll('#prg'+id+' input').forEach(i=>{i.checked=lista.includes(i.dataset.rec)})}
+function recLe(id){const t=$('#prt'+id);if(!t||t.checked)return null;return [...document.querySelectorAll('#prg'+id+' input')].filter(i=>i.checked).map(i=>i.dataset.rec)}
+const planoDaLoja=c=>DATA.planos.find(p=>p.id===c.plan_id)||DATA.planos.find(p=>p.ativo)||null;
 /* texto "o que o plano oferece": uma linha por item; linha com * no começo vira destaque */
 const ofertaItens=t=>String(t||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>l[0]==='*'?`<li class="dest">${esc(l.replace(/^\*+\s*/,''))}</li>`:`<li>${esc(l)}</li>`).join('');
-function sugere(i){const [n,v,d]=SUGESTOES[i];$('#pnN').value=n;$('#pvN').value=v;$('#pdN').value=d;$('#pdN').closest('details').open=true}
-function planoPrev(){const p=DATA.planos.find(x=>x.id===($('#fp')||{}).value),d=$('#fpd');if(d)d.innerHTML=p&&p.descricao?`<ul class="oferta">${ofertaItens(p.descricao)}</ul>`:''}
+function sugere(i){const [n,v,d,r]=SUGESTOES[i];$('#pnN').value=n;$('#pvN').value=v;$('#pdN').value=d;$('#pdN').closest('details').open=true;recMarca('N',r)}
+function planoPrev(){const p=DATA.planos.find(x=>x.id===($('#fp')||{}).value),d=$('#fpd');if(d)d.innerHTML=p?(p.descricao?`<ul class="oferta">${ofertaItens(p.descricao)}</ul>`:'')+`<div class="recs">Recursos liberados: ${recResumo(p)}</div>`:''}
 const nUsos=id=>DATA.clientes.filter(c=>c.plan_id===id).length;
 const reais=c=>(c/100).toFixed(2).replace('.',',');
 function parsePreco(v){let t=String(v||'').replace(/[^\d,.]/g,'');if(!t)return NaN;if(t.includes(','))t=t.replace(/\./g,'').replace(',','.');else if((t.match(/\./g)||[]).length>1)t=t.replace(/\./g,'');return parseFloat(t)}
@@ -410,6 +432,8 @@ function planoCard(p,id){
    <details style="margin-top:8px"${novo?' open':''}><summary class="mut" style="cursor:pointer"><u>Editar o que o plano oferece</u></summary>
     <textarea id="pd${id}" rows="5" style="margin-top:6px" placeholder="Um item por linha. Comece com * para destacar (ex.: *Emissão fiscal)">${esc(p.descricao||'')}</textarea>
     <p class="mut" style="margin:2px 0 6px;font-size:12px">Um item por linha. Comece a linha com <b>*</b> para destacar.</p></details>
+   ${novo?'':`<div class="recs" id="prr${id}">Recursos liberados: ${recResumo(p)}</div>`}
+   <details style="margin-top:8px"${novo?' open':''}><summary class="mut" style="cursor:pointer"><u>${novo?'Recursos liberados':'Mudar recursos liberados'}</u></summary>${recEditor(p,id)}</details>
    <p class="mut" style="margin:6px 0 0">${novo?'Depois de criar, escolha este plano em <b>Editar</b> de cada loja.':u?`<b>${u} loja${u>1?'s':''}</b> usa${u>1?'m':''} este plano. Mudar o preço vale a partir da próxima cobrança ${u>1?'delas':'dela'}.`:'Nenhuma loja usa este plano ainda.'}</p>
    <details style="margin-top:8px"><summary class="mut" style="cursor:pointer">Prazos: teste ${p.dias_teste} d · carência ${p.dias_carencia} d · sem internet ${p.off_dias} d — <u>mudar</u></summary>
     <div class="g2" style="margin-top:8px">
@@ -422,7 +446,7 @@ function planos(novo){
   const tem=n=>DATA.planos.some(p=>p.nome.trim().toLowerCase()===n.toLowerCase());
   const sug=SUGESTOES.filter(([n])=>!tem(n));
   modal(`<div class="row"><h3 class="grow" style="margin:0">Planos</h3>${novo?'':'<button onclick="planos(true)">+ Novo plano</button>'}</div>
-   <p class="mut">Cada loja usa um plano. O plano define o preço por mês e os prazos de teste e carência.</p>`
+   <p class="mut">Cada loja usa um plano. O plano define o preço por mês, os prazos de teste e carência e os recursos liberados.</p>`
    +(novo?planoCard({dias_teste:14,dias_carencia:5,off_dias:10},'N')
       +(sug.length?`<p class="mut" style="margin:-4px 0 12px">Sugestões (já com o que cada uma oferece): ${SUGESTOES.map(([n,v],i)=>tem(n)?'':`<button class="s" style="padding:4px 11px;margin:2px" onclick="sugere(${i})">${n} · R$ ${v}</button>`).join('')}</p>`:''):'')
    +DATA.planos.map(p=>planoCard(p,p.id)).join('')
@@ -434,7 +458,7 @@ async function salvaPlano(id){
   if(!nome)return toast('Dê um nome ao plano');
   if(!(preco>0))return toast('Informe o preço, por exemplo 89,99');
   const n=k=>Number($('#p'+k+id).value);
-  await tenta(async()=>{const j=await api('plano_salvar',{id:id==='N'?undefined:id,nome,preco_centavos:Math.round(preco*100),dias_teste:n('t'),dias_carencia:n('c'),off_dias:n('o'),descricao:$('#pd'+id).value});await carregar();planos();if(j.aviso)alert(j.aviso)},id==='N'?'Plano criado':'Plano salvo');
+  await tenta(async()=>{const j=await api('plano_salvar',{id:id==='N'?undefined:id,nome,preco_centavos:Math.round(preco*100),dias_teste:n('t'),dias_carencia:n('c'),off_dias:n('o'),descricao:$('#pd'+id).value,recursos:recLe(id)});await carregar();planos();if(j.aviso)alert(j.aviso)},id==='N'?'Plano criado':'Plano salvo');
 }
 /* o app do Windows não mostra a caixa prompt(): esta janelinha funciona em qualquer lugar */
 let PERG=null;
@@ -469,8 +493,8 @@ function exportar(){
   const lin=a=>a.map(csvCel).join(';'),pc=v=>((v||0)/100).toFixed(2).replace('.',','),dx=v=>v?dt(v):'';
   const L=[['LOJAS'],['Nome','CNPJ','Contato','Telefone','E-mail','Chave de licença','Plano','Preço mensal','Situação','Estado','Início','Teste até','Válida até','Última conferência','Sistema','Observação'],
    ...DATA.clientes.map(c=>[c.nome,c.cnpj,c.contato,c.fone,c.email,c.chave,c.plano,pc(c.preco_centavos),c.situacao,ROT[c.estado.st]||c.estado.st,dx(c.inicio),dx(c.teste_ate),dx(c.estado.ate||c.vence_em),c.ultimo_check?new Date(c.ultimo_check).toLocaleString('pt-BR'):'',c.ultima_versao||c.ultimo_app,c.obs])];
-  L.push([],['PLANOS'],['Nome','Preço mensal','Dias de teste','Dias de carência','Dias sem internet','Ativo','O que oferece'],
-   ...(DATA.planos||[]).map(p=>[p.nome,pc(p.preco_centavos),p.dias_teste,p.dias_carencia,p.off_dias,p.ativo?'sim':'não',String(p.descricao||'').replace(/\n/g,' | ')]));
+  L.push([],['PLANOS'],['Nome','Preço mensal','Dias de teste','Dias de carência','Dias sem internet','Ativo','O que oferece','Recursos liberados'],
+   ...(DATA.planos||[]).map(p=>[p.nome,pc(p.preco_centavos),p.dias_teste,p.dias_carencia,p.off_dias,p.ativo?'sim':'não',String(p.descricao||'').replace(/\n/g,' | '),recLista(p)?RECURSOS.filter(r=>recLista(p).includes(r[0])).map(r=>r[1]).join(' | ')||'nenhum':'sem restrição (todos)']));
   const txt='\ufeff'+L.map(lin).join('\r\n');
   const hj=new Date(),nome='adaptasys-lojas-'+hj.getFullYear()+'-'+String(hj.getMonth()+1).padStart(2,'0')+'-'+String(hj.getDate()).padStart(2,'0')+'.csv';
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv;charset=utf-8'}));a.download=nome;document.body.appendChild(a);a.click();
@@ -546,7 +570,7 @@ async function instalar(){
   modal('<h3 style="margin-top:0">Instalar o AdaptaSys</h3><p>No iPhone/iPad (Safari): toque em <b>Compartilhar</b> e depois em <b>Adicionar à Tela de Início</b>.</p><p class="mut">No Android (Chrome): menu ⋮ e <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</p><div class="row"><button onclick="fechar()">Entendi</button></div>');
 }
 /* ---- atualizações: versão do painel e do app Windows ---- */
-const PV='1.5.9';
+const PV='1.6.0';
 const APPV=(navigator.userAgent.match(/adaptasys[\s-]*painel\/(\d+\.\d+\.\d+)/i)||[])[1]||'',ELV=(navigator.userAgent.match(/Electron\/(\d+\.\d+\.\d+)/)||[])[1]||'';
 let UPD=null;
 function vcmp(a,b){const x=String(a).split('.').map(Number),y=String(b).split('.').map(Number);for(let i=0;i<3;i++){const d=(x[i]||0)-(y[i]||0);if(d)return d>0?1:-1}return 0}

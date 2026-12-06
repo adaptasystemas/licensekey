@@ -96,3 +96,7 @@ alter table lic_clientes add column if not exists ativ_exp timestamptz;
 
 -- Planos: texto "o que o plano oferece" (uma linha por item; linha começando com * aparece em destaque no painel)
 alter table lic_plans add column if not exists descricao text;
+
+-- Planos: recursos liberados (1.6.0). NULL = sem restrição (todos liberados, como sempre foi) — é assim que todos os planos ficam.
+-- Lista = só esses recursos: gestao, pdv, parcelas, catalogo, fiscal, app_online. Lista vazia = nenhum recurso opcional.
+alter table lic_plans add column if not exists recursos text[];
