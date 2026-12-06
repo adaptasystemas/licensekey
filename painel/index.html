@@ -276,7 +276,7 @@ function lista(){
    <div class="grow"><b style="font-size:18px">${DATA.clientes.length} loja(s)</b><div class="kpis"><div class="kpi k-ok${FILT==='ativa'?' on':''}" onclick="kfil('ativa')" title="Filtrar"><b>${cont('ativa')}</b><span>Em dia</span></div><div class="kpi k-in${FILT==='teste'?' on':''}" onclick="kfil('teste')" title="Filtrar"><b>${cont('teste')}</b><span>Teste</span></div><div class="kpi k-wa${FILT==='carencia'?' on':''}" onclick="kfil('carencia')" title="Filtrar"><b>${cont('carencia')}</b><span>Carência</span></div><div class="kpi k-ba${FILT==='vencida'?' on':''}" onclick="kfil('vencida')" title="Filtrar"><b>${cont('vencida')}</b><span>Vencidas</span></div><div class="kpi k-ba${FILT==='bloqueada'?' on':''}" onclick="kfil('bloqueada')" title="Filtrar"><b>${cont('bloqueada')}</b><span>Bloqueadas</span></div><div class="kpi k-mo nc"><b>${brl(receita)}</b><span>Por mês (quem paga)</span></div></div>
    <div class="leg"><span><i class="led v"></i>${lc('v')} conectada(s)</span><span><i class="led a"></i>${lc('a')} sem sinal até 3 dias</span><span><i class="led r"></i>${lc('r')} sem sinal há mais</span><span><i class="led"></i>${lc('')} nunca conectou</span></div></div>
   </div>
-   <div class="tb"><button class="pri" onclick="editar()">${ICONES.mais}Nova loja</button><button class="s" onclick="atividade()">${ICONES.rel}Atividade</button><button class="s" onclick="planos()">${ICONES.plano}Planos</button><button class="s" onclick="infoServidor()">${ICONES.srv}Servidor</button><button class="s" onclick="exportar()" title="Baixar uma planilha com todas as lojas e planos (cópia de segurança)">${ICONES.baixar}Exportar</button><span class="sp"></span><button class="s" id="bSom" onclick="togSom()" title="Aviso sonoro quando uma loja paga">${somTxt()}</button></div>
+   <div class="tb"><button class="pri" onclick="editar()">${ICONES.mais}Nova loja</button><button class="s" onclick="atividade()">${ICONES.rel}Atividade</button><button class="s" onclick="planos()">${ICONES.plano}Planos</button><button class="s" onclick="infoServidor()">${ICONES.srv}Servidor</button><button class="s" onclick="emConfig()">Emissor</button><button class="s" onclick="exportar()" title="Baixar uma planilha com todas as lojas e planos (cópia de segurança)">${ICONES.baixar}Exportar</button><span class="sp"></span><button class="s" id="bSom" onclick="togSom()" title="Aviso sonoro quando uma loja paga">${somTxt()}</button></div>
    <div class="row" style="margin-top:10px"><input class="grow" placeholder="Buscar nome, CNPJ ou chave" value="${esc(BUSCA)}" oninput="BUSCA=this.value;lista();this.focus()">
    <select style="width:auto" onchange="FILT=this.value;lista()"><option value="">Todas</option>${Object.keys(ROT).map(k=>`<option value="${k}" ${FILT===k?'selected':''}>${ROT[k]}</option>`).join('')}</select></div></div>
   <div class="card"><div class="lista">${L.map(c=>{const e=c.estado,fa=c.fatura_aberta,l=ledLoja(c),vence=dt(e.ate)+(e.st==='ativa'||e.st==='teste'?' ('+e.dias+' d)':'');return `<div class="cli s-${e.st}">
@@ -291,6 +291,45 @@ function fechar(){$('#ov').classList.remove('on')}
 $('#ov').addEventListener('mousedown',e=>{if(e.target.id==='ov')fechar()});
 async function tenta(fn,ok){try{await fn();if(ok)toast(ok)}catch(e){alert(e.message)}}
 function toast(m){const d=document.createElement('div');d.textContent=m;d.style.cssText='position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#101828;color:#fff;padding:9px 16px;border-radius:99px;z-index:99;font-weight:700';document.body.appendChild(d);setTimeout(()=>d.remove(),2200)}
+
+/* ---------- Emissor fiscal (servico no Render) ---------- */
+const emCfg=()=>({url:(LS.get('lp_em_url')||'').replace(/\/+$/,''),tok:LS.get('lp_em_tok')||''});
+const soNum=t=>String(t||'').replace(/\D/g,'');
+async function emApi(m,path,body){const c=emCfg();if(!c.url||!c.tok)throw new Error('Configure o emissor primeiro (botão Emissor).');
+  let r;try{r=await fetch(c.url+path,{method:m,headers:{'Authorization':'Bearer '+c.tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})}catch(e){throw new Error('Não consegui falar com o emissor. Se ele estava dormindo no Render, aguarde 1 minuto e tente de novo.')}
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok||j.ok===false)throw new Error(r.status===401||r.status===403?'ADMIN_TOKEN incorreto.':(j.erro||j.error||j.mensagem||'Erro '+r.status));return j}
+function emConfig(){
+  const c=emCfg();
+  modal(`<h3 style="margin-top:0">Emissor fiscal</h3>
+  <p class="mut">Serviço do emissor (Render). Fica guardado só neste computador.</p>
+  <label>Endereço do emissor</label><input id="emu" placeholder="https://seu-servico.onrender.com" value="${esc(c.url)}">
+  <label>ADMIN_TOKEN</label><input id="emt" type="password" placeholder="${c.tok?'•••••••• (já guardado)':'cole aqui'}">
+  <div class="row" style="margin-top:12px"><button onclick="emSalvar()">Salvar</button><button class="s" onclick="emAbrir()">Abrir painel do emissor</button><button class="s" onclick="fechar()">Fechar</button></div>`);
+}
+function emSalvar(){let u=$('#emu').value.trim().replace(/\/+$/,'');if(u&&!/^https:\/\//i.test(u))u='https://'+u;LS.set('lp_em_url',u);const t=$('#emt').value.trim();if(t)LS.set('lp_em_tok',t);toast('Salvo');fechar()}
+function emAbrir(){const u=emCfg().url;if(!u){alert('Informe o endereço do emissor.');return}window.open(u+'/admin','_blank')}
+async function emFicha(id){
+  const box=$('#emBox');if(!box)return;const c=DATA.clientes.find(x=>x.id===id);const cfg=emCfg();
+  if(!cfg.url||!cfg.tok){box.innerHTML='<button class="s" onclick="emConfig()">Configurar emissor</button>';return}
+  try{
+    const j=await emApi('GET','/admin/empresas');const cn=soNum(c.cnpj);
+    const e=cn&&(j.empresas||[]).find(x=>soNum(x.cnpj)===cn);
+    if(!$('#emBox'))return;
+    if(!e){box.innerHTML=`<div class="row"><span class="mut grow">${cn?'Esta loja ainda não tem empresa no emissor.':'Preencha o CNPJ da loja em Editar para criar no emissor.'}</span>${cn?`<button class="g" onclick="emCriar('${id}')">Criar empresa no emissor</button>`:''}</div>`;return}
+    box.innerHTML=`<div class="row"><span class="grow">${e.ativo?'<span class="tag t-ativa">Liberada</span>':'<span class="tag t-bloqueada">Bloqueada</span>'} · ${e.certificado?'Certificado até '+esc(String(e.certificado.validade).slice(0,10)):'Sem certificado'} · ${e.notas||0} notas (${e.mes||0} neste mês)</span></div>
+    <div class="row" style="margin-top:6px"><button class="s" onclick="emAtivo('${id}','${e.id}',${e.ativo?'false':'true'})">${e.ativo?'Bloquear':'Liberar'}</button><button class="s" onclick="emToken('${id}','${e.id}')">Gerar novo token</button><button class="s" onclick="emAbrir()">Abrir painel do emissor</button></div><div id="emTk"></div>`;
+  }catch(err){if($('#emBox'))box.innerHTML=`<span class="mut">${esc(err.message)}</span> <button class="s" onclick="emConfig()">Configurar</button>`}
+}
+function emTokenMostra(tok){const u=emCfg().url;const el=$('#emTk');if(!el)return;
+  el.innerHTML=`<div style="margin-top:8px;background:#fff7e0;border-radius:10px;padding:10px"><b>Token (aparece só agora)</b><div class="key" style="word-break:break-all;margin:6px 0">${esc(tok)}</div><div class="mut" style="font-size:12.5px">Cole na Gestão da loja: Fiscal › Emissor online.</div><div class="row" style="margin-top:6px"><button onclick="copiar('${esc(tok)}')">Copiar token</button><button class="s" onclick="copiar('${esc(u)}')">Copiar endereço</button></div></div>`}
+async function emCriar(id){const c=DATA.clientes.find(x=>x.id===id);
+  await tenta(async()=>{const r=await emApi('POST','/admin/empresas',{nome:c.nome,cnpj:soNum(c.cnpj)});await emFicha(id);emTokenMostra(r.token)})}
+async function emAtivo(id,eid,v){if(!v&&!confirm('Bloquear? A loja para de emitir notas.'))return;
+  await tenta(async()=>{await emApi('POST','/admin/empresas/ativo',{id:eid,ativo:v});await emFicha(id)},v?'Liberada':'Bloqueada')}
+async function emToken(id,eid){if(!confirm('O token antigo deixa de funcionar e a loja precisará do novo. Continuar?'))return;
+  await tenta(async()=>{const r=await emApi('POST','/admin/empresas/token',{id:eid});emTokenMostra(r.token)})}
+
 function copiar(t){navigator.clipboard?.writeText(t).then(()=>toast('Copiado'),()=>prompt('Copie:',t))||prompt('Copie:',t)}
 
 function editar(id){
@@ -338,6 +377,7 @@ function abrir(id){
   <label>Chave de licença (coloque em Empresa › Licença da loja)</label>
   <div class="row"><span class="key grow">${esc(c.chave)}</span><button class="s" onclick="copiar('${esc(c.chave)}')">Copiar</button><button class="s" onclick="novaChave('${id}')">Gerar outra</button></div>
   ${c.slug&&c.sb_url?`<div class="row" style="margin-top:8px"><span class="mut grow">App da loja: <b>${esc(c.slug)}</b></span><button class="g" onclick="ativacao('${id}')">Gerar acesso do app</button></div>`:'<p class="mut" style="font-size:12.5px">Para criar o acesso do app, preencha o slug e o Supabase em Editar.</p>'}
+  <div style="margin-top:14px"><label>Emissor fiscal (NF-e / NFC-e)</label><div id="emBox" class="mut">Carregando…</div></div>
   <div class="row" style="margin-top:12px">
    <button class="s" onclick="editar('${id}')">Editar</button>
    <button onclick="cobrar('${id}')">Gerar cobrança Pix</button>
@@ -347,6 +387,7 @@ function abrir(id){
    ${c.situacao==='isenta'?`<button class="s" onclick="acao('${id}','normal')">Voltar a cobrar</button>`:`<button class="s" onclick="acao('${id}','isentar')">Isentar</button>`}
   </div><div id="hist" class="mut" style="margin-top:14px">Carregando histórico…</div>
   <div class="row" style="margin-top:12px"><button class="s" onclick="fechar()">Fechar</button><button class="r" onclick="excluir('${id}')">Excluir loja</button></div>`);
+  emFicha(id);
   api('faturas',{id}).then(j=>{
     const h=$('#hist');if(!h)return;
     h.innerHTML=`<b>Cobranças</b>`+(j.faturas.map(f=>`<div class="cli"><div class="grow">${esc(f.ref)} · ${brl(f.valor_centavos)} · ${esc(f.status)}${f.paga_em?' em '+dt(f.paga_em):''}</div>
