@@ -31,6 +31,7 @@ A resposta do servidor é assinada (ECDSA P-256); a chave privada fica só no se
 4. Se não renovar: no painel, abra a loja > **Ver Pix** > **Conferir pagamento** (busca no MP na hora). Se aí renovar, o webhook não está chegando: confira a URL `…/licenca?hook=1` no Mercado Pago e o Verify JWT desligado.
 
 ## Mudanças
+- **06/12/2026 — painel 1.5.7:** o rodapé mostra a versão do painel e a do app do Windows, com o botão **Atualizações**: verifica se há painel novo (botão "Atualizar agora") e se há versão nova do app no GitHub Releases (aviso e link do instalador; o app já baixa sozinho). Verifica ao abrir e a cada 30 min; quando há novidade o rodapé avisa em laranja. Só painel.
 - **06/12/2026 — painel 1.5.6:** a linha com a versão do painel agora fica **fixa no rodapé da janela** e sempre visível, sem precisar rolar a página. Só painel.
 - **06/12/2026 — painel 1.5.5:** ícones desenhados no próprio painel (iguais em qualquer computador, no lugar dos emojis) e botão **Exportar**: baixa uma planilha (`adaptasys-lojas-AAAA-MM-DD.csv`, abre no Excel) com todas as lojas e planos, como cópia de segurança. A planilha contém as chaves de licença: guardar em local seguro. Só painel, sem SQL nem função.
 - **05/12/2026 — painel 1.5.4:** visual da tela principal: botões com ícone e "Nova loja" em destaque, botão de som com 🔔/🔕, cartões de resumo clicáveis (clique em "Vencidas", por exemplo, filtra a lista; clique de novo limpa), lojas com faixa de cor pela situação, plano em etiqueta e botão "Abrir ›". Só painel, nada muda no servidor.

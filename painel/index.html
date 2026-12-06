@@ -159,7 +159,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
 <select id="selIdle" onchange="setPref('idle',this.value)" aria-label="Tempo de sessão"><option value="0">Sessão: sem limite</option><option value="5">Sessão: 5 min</option><option value="10">Sessão: 10 min</option><option value="15">Sessão: 15 min</option><option value="30">Sessão: 30 min</option><option value="60">Sessão: 60 min</option><option value="120">Sessão: 2 h</option></select>
 <select id="selLay" onchange="setPref('lay',this.value)" aria-label="Layout"><option value="lista">Layout: Lista</option><option value="cartoes">Layout: Cartões</option><option value="compacto">Layout: Compacto</option></select>
 <button class="s" id="bInst" style="display:none" onclick="instalar()">Instalar app</button><span id="who" class="mut" style="color:inherit;opacity:.8"></span><button class="s" id="bSair" style="display:none" onclick="sair()">Sair</button></header>
-<main id="app"></main><footer>Painel de licenças v1.5.6 · AdaptaSys</footer>
+<main id="app"></main><footer id="rod"></footer>
 <div class="ov" id="ov"><div class="box" id="box"></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
@@ -545,6 +545,29 @@ async function instalar(){
   if(DEFER){DEFER.prompt();try{await DEFER.userChoice}catch(e){}DEFER=null;btnInst();return}
   modal('<h3 style="margin-top:0">Instalar o AdaptaSys</h3><p>No iPhone/iPad (Safari): toque em <b>Compartilhar</b> e depois em <b>Adicionar à Tela de Início</b>.</p><p class="mut">No Android (Chrome): menu ⋮ e <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</p><div class="row"><button onclick="fechar()">Entendi</button></div>');
 }
+/* ---- atualizações: versão do painel e do app Windows ---- */
+const PV='1.5.7';
+const APPV=(navigator.userAgent.match(/adaptasys-painel\/(\d+\.\d+\.\d+)/i)||[])[1]||'';
+let UPD=null;
+function vcmp(a,b){const x=String(a).split('.').map(Number),y=String(b).split('.').map(Number);for(let i=0;i<3;i++){const d=(x[i]||0)-(y[i]||0);if(d)return d>0?1:-1}return 0}
+function rodape(){const n=UPD&&(UPD.painel.novo||UPD.app.novo);$('#rod').innerHTML=`Painel de licenças v${PV}${APPV?' · App Windows '+APPV:''} · AdaptaSys · <a href="#" onclick="atualizacoes();return false" style="color:inherit;font-weight:700">${n?'<i class="led a" style="margin:0 4px 0 0"></i>Nova versão disponível':'Atualizações'}</a>`}
+async function verificaAtual(){
+  const r={painel:{novo:null,erro:false},app:{novo:null,url:'',erro:false}};
+  try{const t=await(await fetch('sw.js?_='+Date.now(),{cache:'no-store'})).text();const m=t.match(/VER='([\d.]+)'/);if(m&&vcmp(m[1],PV)>0)r.painel.novo=m[1]}catch(e){r.painel.erro=true}
+  if(APPV)try{const j=await(await fetch('https://api.github.com/repos/adaptasystemas/licensekey/releases/latest',{cache:'no-store'})).json();const v=String(j.tag_name||'').replace(/^v/,'');if(!v)throw 0;if(vcmp(v,APPV)>0){r.app.novo=v;const a=(j.assets||[]).find(x=>/\.exe$/i.test(x.name));r.app.url=a?a.browser_download_url:(j.html_url||'')}}catch(e){r.app.erro=true}
+  UPD=r;rodape();return r}
+async function aplicarPainel(){try{const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(x=>x.unregister()));const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}catch(e){}location.reload()}
+function linhaAtual(tit,vers,ok,msg,extra){return `<div class="card" style="margin:8px 0"><b>${tit}</b> <span class="mut">${vers}</span><div style="margin:6px 0;font-weight:700;color:var(${ok===true?'--ok':ok===false?'--warn':'--mut'})">${ok===true?'✓ ':ok===false?'● ':''}${msg}</div>${extra||''}</div>`}
+async function atualizacoes(){
+  const pinta=r=>{
+    const p=r.painel,a=r.app;
+    $('#upd').innerHTML=
+      linhaAtual('Painel',PV,p.erro?null:!p.novo,p.erro?'Não deu para verificar agora (sem internet?).':p.novo?`Nova versão ${p.novo} disponível.`:'Você está na versão mais recente.',p.novo?'<button onclick="aplicarPainel()">Atualizar agora</button>':'')+
+      (APPV?linhaAtual('App do Windows',APPV,a.erro?null:!a.novo,a.erro?'Não deu para verificar agora (sem internet?).':a.novo?`Nova versão ${a.novo} publicada.`:'Você está na versão mais recente.',a.novo?`<div class="mut">O app baixa sozinho e avisa pedindo para reiniciar. Se preferir, baixe o instalador:</div>${a.url?`<a href="${esc(a.url)}" target="_blank" rel="noopener"><button class="s" style="margin-top:6px">Baixar instalador ${esc(a.novo)}</button></a>`:''}`:''):
+        linhaAtual('App do Windows','',null,'Você está usando pelo navegador, então não há app do Windows para atualizar aqui.'))};
+  modal(`<h3 style="margin-top:0">Atualizações</h3><div id="upd"><p class="mut">Verificando…</p></div><div class="row" style="margin-top:10px"><button class="s" onclick="atualizacoes()">Verificar de novo</button><button class="s" onclick="fechar()">Fechar</button></div>`);
+  pinta(await verificaAtual())}
+rodape();setTimeout(verificaAtual,8000);setInterval(verificaAtual,30*60000);
 if('serviceWorker' in navigator)addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{})});
 addEventListener('load',btnInst);
 </script></body></html>
