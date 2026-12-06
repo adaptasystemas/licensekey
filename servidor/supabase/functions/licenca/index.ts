@@ -128,7 +128,7 @@ async function assinar(payload: Record<string, unknown>) {
 }
 
 // ---------- estado da licença ----------
-type Plano = { id: string; nome: string; preco_centavos: number; dias_teste: number; dias_carencia: number; off_dias: number } | null;
+type Plano = { id: string; nome: string; preco_centavos: number; dias_teste: number; dias_carencia: number; off_dias: number; descricao?: string | null } | null;
 type Cli = Record<string, any>;
 function estado(c: Cli, pl: Plano, hoje = todayBrt()) {
   const car = pl?.dias_carencia ?? 5, off = pl?.off_dias ?? 10;
@@ -379,8 +379,13 @@ Deno.serve(async (req) => {
     if (a === "plano_salvar") {
       const row = { nome: String(b.nome || "").trim().slice(0, 60), preco_centavos: Math.max(0, Math.round(Number(b.preco_centavos) || 0)), dias_teste: Math.min(90, Math.max(0, Math.round(Number(b.dias_teste) || 0))), dias_carencia: Math.min(30, Math.max(0, Math.round(Number(b.dias_carencia) || 0))), off_dias: Math.min(60, Math.max(1, Math.round(Number(b.off_dias) || 10))) };
       if (!row.nome) return json({ ok: false, erro: "Dê um nome ao plano." }, 422);
-      const q = b.id ? db.from("lic_plans").update(row).eq("id", b.id) : db.from("lic_plans").insert(row);
-      const { error } = await q; return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true });
+      const grava = (r: Record<string, unknown>) => b.id ? db.from("lic_plans").update(r).eq("id", b.id) : db.from("lic_plans").insert(r);
+      if (!("descricao" in b)) { const { error } = await grava(row); return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true }); }
+      const desc = String(b.descricao || "").replace(/\r/g, "").split("\n").map((l) => l.trim().slice(0, 100)).filter(Boolean).slice(0, 12).join("\n") || null;
+      let { error } = await grava({ ...row, descricao: desc });
+      // coluna ainda não criada no banco (falta rodar o SQL): salva o plano sem o texto e avisa
+      if (error && /descricao/i.test(error.message)) { ({ error } = await grava(row)); return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true, aviso: "Plano salvo, mas o texto 'o que oferece' não foi gravado: rode no Supabase a linha nova do supabase-licencas.sql (alter table lic_plans add column descricao)." }); }
+      return error ? json({ ok: false, erro: error.message }, 422) : json({ ok: true });
     }
     if (a === "cliente_salvar") {
       const row: Record<string, unknown> = {

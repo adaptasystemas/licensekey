@@ -93,3 +93,6 @@ alter table lic_clientes add column if not exists sb_anon text;     -- chave PÚ
 alter table lic_clientes add column if not exists ativ_hash text;   -- SHA-256 do código de ativação (o código em si não é guardado)
 alter table lic_clientes add column if not exists ativ_exp timestamptz;
 -- Segredo da função: LIC_LOJAS_TOKEN (qualquer texto longo) — o GitHub Actions usa para listar as lojas.
+
+-- Planos: texto "o que o plano oferece" (uma linha por item; linha começando com * aparece em destaque no painel)
+alter table lic_plans add column if not exists descricao text;
