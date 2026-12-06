@@ -33,6 +33,48 @@ const b64d = (t: string) => {
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const sha = async (t: string) => hex(await crypto.subtle.digest("SHA-256", enc.encode(t)));
 const normChave = (k: unknown) => String(k || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+// ---------- CNPJ (numérico e alfanumérico, desde 07/2026) ----------
+// Guardado sempre como TEXTO de 14 caracteres, maiúsculo, sem pontuação. Os 2 últimos (dígitos verificadores) são sempre números.
+const cnpjLimpo = (v: unknown) => String(v || "").toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 14);
+function cnpjDv(base: string): string { // letras valem (código ASCII − 48): A=17, B=18…
+  const pesos = base.length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const s = [...base].reduce((t, ch, i) => t + (ch.charCodeAt(0) - 48) * pesos[i], 0), r = s % 11;
+  return String(r < 2 ? 0 : 11 - r);
+}
+const cnpjValido = (c: string) => /^[0-9A-Z]{12}[0-9]{2}$/.test(c) && !/^0+$/.test(c) && c[12] === cnpjDv(c.slice(0, 12)) && c[13] === cnpjDv(c.slice(0, 13));
+const soNum = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+const txt = (v: unknown) => { const s = String(v ?? "").trim(); return s && s !== "null" ? s : ""; };
+const norm = (o: Record<string, string>) => ({ razao: txt(o.razao), fantasia: txt(o.fantasia), situacao: txt(o.situacao), fone: soNum(o.fone).slice(0, 11), email: txt(o.email).toLowerCase(), cidade: txt(o.cidade), uf: txt(o.uf) });
+async function getJson(url: string) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(7000), headers: { Accept: "application/json", "User-Agent": "AdaptaSys-Licencas" } });
+  if (r.status === 404) return { nao_achou: true };
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return await r.json();
+}
+const FONTES: Record<string, (c: string) => Promise<ReturnType<typeof norm> | { nao_achou: true }>> = {
+  async brasilapi(c) {
+    const j = await getJson("https://brasilapi.com.br/api/cnpj/v1/" + c); if (j.nao_achou) return j;
+    return norm({ razao: j.razao_social, fantasia: j.nome_fantasia, situacao: j.descricao_situacao_cadastral, fone: j.ddd_telefone_1, email: j.email, cidade: j.municipio, uf: j.uf });
+  },
+  async cnpjws(c) {
+    const j = await getJson("https://publica.cnpj.ws/cnpj/" + c); if (j.nao_achou) return j;
+    const e = j.estabelecimento || {};
+    return norm({ razao: j.razao_social, fantasia: e.nome_fantasia, situacao: e.situacao_cadastral, fone: (e.ddd1 || "") + (e.telefone1 || ""), email: e.email, cidade: e.cidade?.nome, uf: e.estado?.sigla });
+  },
+};
+// Consulta pública (grátis). CNPJ com letras: o CNPJ.ws aceita; a outra fonte pode não aceitar, então vai por último.
+async function buscarCnpj(c: string) {
+  const ordem = /[A-Z]/.test(c) ? ["cnpjws", "brasilapi"] : ["brasilapi", "cnpjws"];
+  let naoAchou = 0, falhou = 0;
+  for (const nome of ordem) {
+    try { const r = await FONTES[nome](c); if ("nao_achou" in r) { naoAchou++; continue; } return { ok: true as const, fonte: nome, ...r }; }
+    catch (_) { falhou++; }
+  }
+  return naoAchou && !falhou
+    ? { ok: false as const, erro: "CNPJ não encontrado nas bases públicas. Empresa muito nova? Preencha à mão." }
+    : { ok: false as const, erro: "Não consegui consultar agora (limite de consultas ou serviço fora do ar). Tente de novo em 1 minuto ou preencha à mão." };
+}
 const fmtChave = (k: string) => k.match(/.{1,5}/g)!.join("-");
 function novaChave() {
   const al = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sem 0/O/1/I para não confundir na digitação
@@ -318,6 +360,12 @@ Deno.serve(async (req) => {
     const adm = await adminEmail(req);
     if (!adm) return json({ ok: false, erro: Deno.env.get("LIC_ADMIN_EMAILS") ? "Este usuário não é administrador de licenças." : "Defina o segredo LIC_ADMIN_EMAILS na função." }, 403);
 
+    if (a === "cnpj_buscar") { // preenche o cadastro da loja a partir do CNPJ (dados públicos da Receita)
+      const c = cnpjLimpo(b.cnpj);
+      if (c.length !== 14) return json({ ok: false, erro: "O CNPJ precisa ter 14 caracteres." }, 422);
+      if (!cnpjValido(c)) return json({ ok: false, erro: "CNPJ inválido (confira os dígitos)." }, 422);
+      return json({ cnpj: c, ...(await buscarCnpj(c)) });
+    }
     if (a === "admin_init") { const k = await keys(true); return json({ ok: true, pub: k!.pubJwk, mp: !!Deno.env.get("MP_ACCESS_TOKEN"), url: `${Deno.env.get("SUPABASE_URL")}/functions/v1/${FN}` }); }
     if (a === "listar") return json({ ok: true, ...(await listar()) });
     if (a === "atividade") { // últimos acontecimentos de todas as lojas (pagou, cobrança criada, bloqueio...) para o painel avisar
@@ -336,7 +384,7 @@ Deno.serve(async (req) => {
     }
     if (a === "cliente_salvar") {
       const row: Record<string, unknown> = {
-        nome: String(b.nome || "").trim().slice(0, 120), cnpj: String(b.cnpj || "").replace(/\D/g, "").slice(0, 14) || null,
+        nome: String(b.nome || "").trim().slice(0, 120), cnpj: cnpjLimpo(b.cnpj) || null,
         contato: String(b.contato || "").trim().slice(0, 80) || null, fone: String(b.fone || "").replace(/\D/g, "").slice(0, 15) || null,
         email: String(b.email || "").trim().slice(0, 120) || null,
         slug: String(b.slug || "").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) || null,
